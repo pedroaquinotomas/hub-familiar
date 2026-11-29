@@ -1,0 +1,964 @@
+<!DOCTYPE html>
+<html lang="pt">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Hub Familiar</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #f8fafc; }
+    .tab-active { border-bottom: 3px solid #2563eb; color: #1d4ed8; font-weight: 600; }
+    .menu-ativo { background: #eff6ff; color: #1d4ed8; font-weight: 600; }
+    .sem-scroll::-webkit-scrollbar { display: none; }
+    .sem-scroll { scrollbar-width: none; }
+  </style>
+</head>
+<body class="text-slate-800">
+
+  <!-- ============ ARRANQUE (com sessão guardada) ============ -->
+  <div id="arranque" class="hidden min-h-screen flex items-center justify-center text-slate-400 text-sm">A entrar no Hub…</div>
+
+  <!-- ============ LOGIN: EMAIL + CÓDIGO ============ -->
+  <div id="login" class="min-h-screen flex items-center justify-center p-4">
+    <div class="bg-white max-w-sm w-full p-6 rounded-2xl border border-slate-200 shadow-lg space-y-4">
+      <div class="text-center space-y-1">
+        <div class="w-12 h-12 bg-blue-600 text-white rounded-xl flex items-center justify-center mx-auto text-2xl">🏡</div>
+        <h1 class="text-lg font-bold text-slate-900">Hub Familiar</h1>
+        <p class="text-xs text-slate-500">Recebe um código temporário no teu email para entrar</p>
+      </div>
+
+      <form id="passo-email" onsubmit="HUB.pedirCodigo(event)" class="space-y-3">
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">O teu email autorizado</label>
+          <input id="email-input" type="email" required placeholder="nome@gmail.com"
+            class="w-full border border-slate-300 rounded-xl p-3 text-sm focus:outline-none focus:border-blue-600">
+        </div>
+        <div id="email-erro" class="hidden text-xs text-red-600 text-center font-medium"></div>
+        <button id="btn-enviar" type="submit" class="w-full bg-blue-600 hover:bg-blue-700 text-white font-semibold py-2.5 rounded-xl text-sm">Enviar código por email</button>
+      </form>
+
+      <form id="passo-codigo" onsubmit="HUB.validarCodigo(event)" class="hidden space-y-3">
+        <div class="p-2.5 bg-blue-50 border border-blue-200 rounded-lg text-xs text-blue-800 text-center">
+          Enviámos um código de 6 dígitos para <strong id="enviado-para"></strong>.
+        </div>
+        <input id="otp-input" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required placeholder="000000"
+          class="w-full text-center tracking-widest text-xl font-mono border border-slate-300 rounded-xl p-3 focus:outline-none focus:border-blue-600">
+        <div id="otp-erro" class="hidden text-xs text-red-600 text-center font-medium"></div>
+        <button id="btn-validar" type="submit" class="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-semibold py-2.5 rounded-xl text-sm">Validar e entrar</button>
+        <button type="button" onclick="HUB.voltarEmail()" class="w-full text-xs text-slate-500 hover:underline">Alterar email ou reenviar código</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- ============ APLICAÇÃO ============ -->
+  <div id="app" class="hidden">
+    <div id="menu-fundo" class="fixed inset-0 bg-black/40 z-30 hidden lg:hidden" onclick="HUB.fecharMenu()"></div>
+
+    <!-- Menu lateral -->
+    <aside id="sidebar" class="fixed inset-y-0 left-0 z-40 w-72 bg-white border-r border-slate-200 flex flex-col -translate-x-full lg:translate-x-0 transition-transform duration-200">
+      <div class="px-5 py-4 border-b border-slate-100 flex items-center gap-3">
+        <button onclick="HUB.ir('inicio')" class="w-10 h-10 rounded-xl bg-blue-600 text-white flex items-center justify-center text-lg">🏡</button>
+        <div class="flex-1">
+          <div class="font-bold text-slate-900 leading-tight">Hub Familiar</div>
+          <div class="text-[11px] text-slate-500">A família num só sítio</div>
+        </div>
+        <button onclick="HUB.fecharMenu()" class="lg:hidden text-slate-400 hover:text-slate-700 text-xl" aria-label="Fechar menu">&times;</button>
+      </div>
+      <nav id="menu" class="flex-1 overflow-y-auto px-3 py-4 space-y-5 text-sm"></nav>
+      <div class="border-t border-slate-100 p-4 text-xs space-y-2">
+        <div>
+          <div id="user-nome" class="font-semibold text-slate-800"></div>
+          <div id="user-email" class="text-slate-500 truncate"></div>
+        </div>
+        <div class="flex items-center gap-2">
+          <span id="user-papel" class="px-2 py-0.5 rounded-full bg-slate-100 text-slate-600"></span>
+          <button onclick="HUB.recarregar()" class="ml-auto text-slate-500 hover:text-blue-600 font-medium" title="Atualizar dados">↻ Atualizar</button>
+          <button onclick="HUB.sair()" class="text-slate-500 hover:text-red-600 font-medium">Sair</button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Conteúdo -->
+    <div class="lg:pl-72 min-h-screen flex flex-col">
+      <header class="bg-white border-b border-slate-200 sticky top-0 z-20">
+        <div class="max-w-6xl mx-auto px-4 py-3 flex items-center gap-3">
+          <button onclick="HUB.abrirMenu()" class="lg:hidden p-2 -ml-2 rounded-lg hover:bg-slate-100 text-lg" aria-label="Abrir menu">☰</button>
+          <div class="flex-1 min-w-0">
+            <div id="breadcrumb" class="text-xs text-slate-500 truncate"></div>
+            <h1 id="titulo" class="text-lg font-bold text-slate-900 truncate"></h1>
+          </div>
+          <div id="acoes-topo" class="flex items-center gap-2 flex-wrap justify-end"></div>
+        </div>
+        <nav id="subtabs" class="max-w-6xl mx-auto px-4 flex gap-6 overflow-x-auto sem-scroll text-sm text-slate-600"></nav>
+      </header>
+      <main id="view" class="max-w-6xl w-full mx-auto px-4 py-6 flex-1"></main>
+    </div>
+  </div>
+
+  <!-- Modal genérico -->
+  <div id="modal" class="fixed inset-0 bg-black/50 hidden items-center justify-center p-4 z-50">
+    <div class="bg-white rounded-2xl max-w-lg w-full p-6 space-y-4 max-h-[90vh] overflow-y-auto">
+      <div class="flex justify-between items-center border-b pb-2">
+        <h3 id="modal-titulo" class="font-bold text-lg">Registo</h3>
+        <button onclick="HUB.fecharModal()" class="text-slate-400 hover:text-slate-700 text-xl">&times;</button>
+      </div>
+      <form id="modal-form" onsubmit="HUB.submeter(event)" class="space-y-3 text-sm"></form>
+    </div>
+  </div>
+
+  <div id="loader" class="hidden fixed top-3 right-3 z-[60] bg-slate-900 text-white text-xs px-3 py-2 rounded-full shadow">A sincronizar…</div>
+  <div id="toast" class="hidden"></div>
+
+<script>
+/* ================================================================
+   CONFIGURAÇÃO
+   ================================================================ */
+const CONFIG = {
+  API_URL: 'https://script.google.com/macros/s/AKfycbyXyvSnEz0wMLwtihbl-xYOMDA62BL1LQyiSS5fD3A/exec',
+  VERSAO: 'v2.1'
+};
+
+/* ================================================================
+   UTILITÁRIOS
+   ================================================================ */
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const fmtEur = v => Number(v || 0).toLocaleString('pt-PT', { style: 'currency', currency: 'EUR' });
+const fmtData = s => {
+  if (!s) return '-';
+  const p = String(s).split(' ')[0].split('-');
+  return p.length === 3 ? `${p[2]}/${p[1]}/${p[0]}` : esc(s);
+};
+const hoje = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+
+function toast(msg, tipo = 'ok') {
+  const el = $('toast');
+  el.textContent = msg;
+  el.className = `fixed bottom-4 left-1/2 -translate-x-1/2 z-[60] px-4 py-2.5 rounded-xl text-sm font-medium shadow-lg ${tipo === 'erro' ? 'bg-red-600 text-white' : 'bg-slate-900 text-white'}`;
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => el.classList.add('hidden'), tipo === 'erro' ? 6000 : 3000);
+}
+
+/* Componentes visuais reutilizáveis por todos os módulos */
+const UI = {
+  kpi: (label, valor, cor) => `<div class="bg-white p-4 rounded-xl border border-slate-200">
+      <div class="text-xs ${cor ? `text-${cor}-600` : 'text-slate-500'}">${esc(label)}</div>
+      <div class="text-2xl font-bold mt-1 ${cor ? `text-${cor}-700` : ''}">${valor}</div></div>`,
+  painel: (titulo, cor, corpo) => `<div class="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
+      <h2 class="font-bold text-slate-800 mb-3 flex items-center gap-2"><span class="w-2.5 h-2.5 rounded-full bg-${cor}-500"></span>${esc(titulo)}</h2>
+      <div class="space-y-2 text-sm">${corpo}</div></div>`,
+  vazio: txt => `<p class="text-slate-400 text-sm">${esc(txt)}</p>`,
+  badge: (txt, cls) => `<span class="inline-block px-2 py-0.5 text-xs rounded-full font-semibold ${cls}">${esc(txt)}</span>`,
+  tabela: (cols, linhas, vazio) => `<div class="bg-white rounded-xl border border-slate-200 overflow-x-auto shadow-sm">
+      <table class="w-full text-left text-sm">
+        <thead class="bg-slate-50 border-b border-slate-200 text-xs uppercase text-slate-500"><tr>${cols.map(c => `<th class="p-3 ${c.dir ? 'text-right' : ''}">${esc(c.l)}</th>`).join('')}</tr></thead>
+        <tbody class="divide-y divide-slate-100">${linhas || `<tr><td colspan="${cols.length}" class="p-6 text-center text-slate-400">${esc(vazio || 'Sem registos.')}</td></tr>`}</tbody>
+      </table></div>`,
+  botao: (txt, onclick, cls = 'bg-blue-600 hover:bg-blue-700 text-white') => `<button onclick="${onclick}" class="text-xs font-medium px-3 py-2 rounded-lg ${cls}">${txt}</button>`
+};
+
+/* ================================================================
+   NÚCLEO DO HUB: sessão, rotas, menus, formulários
+   ================================================================ */
+const HUB = {
+  modulos: [],
+  permitidos: [],
+  catalogo: [],
+  user: null,
+  db: {},
+  token: localStorage.getItem('hub_token') || '',
+  abertos: new Set(),
+  atual: null,
+  _seq: 0,
+  /* Ordem dos grupos no menu. Grupos novos usados por módulos aparecem no fim. */
+  GRUPOS: ['', 'Cuidados & Saúde', 'Casa & Bens', 'Finanças', 'Sistema'],
+
+  registar(m) { this.modulos.push(m); },
+  mod(id) { return this.modulos.find(m => m.id === id); },
+  isAdmin() { return this.user?.papel === 'admin'; },
+  visiveis() { return this.modulos.filter(m => m.sempre || this.permitidos.includes(m.id) || (m.emBreve && this.isAdmin())); },
+
+  /* ---------- API ---------- */
+  async api(action, extra = {}) {
+    const payload = JSON.stringify({ action, token: this.token, ...extra });
+    let json;
+    if (window.google && google.script && google.script.run) {
+      // Aberto pelo link do Google: chamada direta ao servidor
+      json = JSON.parse(await new Promise((ok, falha) =>
+        google.script.run.withSuccessHandler(ok).withFailureHandler(e => falha(new Error(e.message || 'Erro de comunicação'))).apiRun(payload)));
+    } else {
+      // Aberto noutro sítio (ficheiro local, outro alojamento): via URL da API
+      const res = await fetch(CONFIG.API_URL, { method: 'POST', body: payload });
+      json = await res.json();
+    }
+    if (!json.ok) {
+      if (json.error === 'AUTH_REQUIRED' || json.error === 'AUTH_EXPIRED') {
+        this.sair(true);
+        throw new Error('A sessão expirou. Entra de novo.');
+      }
+      throw new Error(json.error || 'Erro de comunicação');
+    }
+    return json.data;
+  },
+  async comLoader(fn) {
+    $('loader').classList.remove('hidden');
+    try { return await fn(); }
+    catch (e) { toast(e.message, 'erro'); }
+    finally { $('loader').classList.add('hidden'); }
+  },
+
+  /* ---------- Login ---------- */
+  async pedirCodigo(e) {
+    e.preventDefault();
+    const email = $('email-input').value.trim(), btn = $('btn-enviar'), err = $('email-erro');
+    btn.disabled = true; btn.textContent = 'A enviar código...'; err.classList.add('hidden');
+    try {
+      await this.api('auth.enviarCodigo', { email });
+      localStorage.setItem('hub_email', email);
+      $('enviado-para').textContent = email;
+      $('passo-email').classList.add('hidden');
+      $('passo-codigo').classList.remove('hidden');
+      $('otp-input').focus();
+    } catch (x) { err.textContent = x.message; err.classList.remove('hidden'); }
+    finally { btn.disabled = false; btn.textContent = 'Enviar código por email'; }
+  },
+  async validarCodigo(e) {
+    e.preventDefault();
+    const email = $('email-input').value.trim(), code = $('otp-input').value.trim(), btn = $('btn-validar'), err = $('otp-erro');
+    btn.disabled = true; btn.textContent = 'A validar...'; err.classList.add('hidden');
+    try {
+      const res = await this.api('auth.validarCodigo', { email, code });
+      this.token = res.token;
+      localStorage.setItem('hub_token', res.token);
+      this.entrar(res.inicio);
+    } catch (x) { err.textContent = x.message; err.classList.remove('hidden'); }
+    finally { btn.disabled = false; btn.textContent = 'Validar e entrar'; }
+  },
+  voltarEmail() {
+    $('passo-codigo').classList.add('hidden');
+    $('passo-email').classList.remove('hidden');
+    $('otp-erro').classList.add('hidden');
+  },
+  entrar(ini) {
+    this.user = ini.utilizador;
+    this.permitidos = ini.modulos || [];
+    this.catalogo = ini.catalogo || [];
+    $('arranque').classList.add('hidden');
+    $('login').classList.add('hidden');
+    $('app').classList.remove('hidden');
+    $('user-nome').textContent = this.user.nome;
+    $('user-email').textContent = this.user.email;
+    $('user-papel').textContent = this.isAdmin() ? 'Administrador' : 'Membro';
+    window.onhashchange = () => this.render();
+    this.render();
+  },
+  sair(silencioso) {
+    if (this.token && !silencioso) {
+      this.api('auth.sair').catch(() => {});
+    }
+    localStorage.removeItem('hub_token');
+    this.token = ''; this.db = {}; this.user = null;
+    $('arranque').classList.add('hidden');
+    $('app').classList.add('hidden');
+    $('login').classList.remove('hidden');
+    $('otp-input').value = '';
+    this.voltarEmail();
+  },
+
+  /* ---------- Rotas (#/modulo/submenu) ---------- */
+  lerRota() {
+    const p = (location.hash || '#/inicio').replace(/^#\/?/, '').split('/');
+    return { modulo: p[0] || 'inicio', vista: p[1] || '' };
+  },
+  ir(modulo, vista) {
+    const h = '#/' + modulo + (vista ? '/' + vista : '');
+    if (location.hash === h) this.render(); else location.hash = h;
+  },
+  async carregar(id, forcar) {
+    if (!this.db[id] || forcar) this.db[id] = await this.api('dados.ler', { modulo: id });
+    return this.db[id];
+  },
+  async render() {
+    const seq = ++this._seq;
+    const r = this.lerRota();
+    const mod = this.visiveis().find(m => m.id === r.modulo) || this.mod('inicio');
+    const vista = mod.menu?.length ? (mod.menu.find(i => i.id === r.vista) || mod.menu[0]) : null;
+    this.atual = { mod, vista };
+    this.abertos.add(mod.id);
+    this.renderMenu();
+    this.renderCabecalho();
+    this.fecharMenu();
+    const el = $('view');
+    try {
+      if ((mod.precisaDados && !this.db[mod.id]) || mod.preparar) {
+        el.innerHTML = '<div class="text-center py-16 text-slate-400">A carregar…</div>';
+        if (mod.precisaDados) await this.carregar(mod.id);
+        if (mod.preparar) await mod.preparar();
+      }
+      if (seq !== this._seq) return;               // o utilizador já mudou de página
+      this.renderMenu();
+      this.renderCabecalho();
+      el.innerHTML = '';
+      mod.render(vista?.id, el, this.db[mod.id]);
+    } catch (e) {
+      if (seq !== this._seq) return;
+      console.error(e);
+      el.innerHTML = `<div class="p-4 bg-red-50 border border-red-200 rounded-xl text-sm text-red-800">${esc(e.message)}</div>`;
+    }
+  },
+  /** Volta a desenhar a página atual com os dados em memória (após guardar). */
+  refrescar() {
+    if (!this.atual) return;
+    const { mod, vista } = this.atual;
+    this.renderMenu();
+    this.renderCabecalho();
+    $('view').innerHTML = '';
+    mod.render(vista?.id, $('view'), this.db[mod.id]);
+  },
+  recarregar() { this.db = {}; this.render(); toast('Dados atualizados'); },
+
+  /* ---------- Menu lateral com grupos e submenus ---------- */
+  renderMenu() {
+    const vis = this.visiveis();
+    const extra = [...new Set(vis.map(m => m.grupo || ''))].filter(g => !this.GRUPOS.includes(g));
+    $('menu').innerHTML = this.GRUPOS.concat(extra).map(g => {
+      const mods = vis.filter(m => (m.grupo || '') === g);
+      if (!mods.length) return '';
+      return `<div>
+        ${g ? `<div class="px-3 mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400">${esc(g)}</div>` : ''}
+        <div class="space-y-0.5">${mods.map(m => this.itemMenu(m)).join('')}</div>
+      </div>`;
+    }).join('');
+  },
+  itemMenu(m) {
+    const ativo = this.atual?.mod.id === m.id;
+    const temSub = m.menu?.length > 0;
+    const aberto = temSub && this.abertos.has(m.id);
+    const cont = (m.contadores && this.db[m.id]) ? m.contadores(this.db[m.id]) : {};
+    const totalCont = Object.values(cont).reduce((s, n) => s + (n || 0), 0);
+    const badge = m.emBreve ? '<span class="text-[10px] px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 font-semibold">em breve</span>'
+      : (!aberto && totalCont ? `<span class="text-[10px] min-w-[18px] text-center px-1.5 py-0.5 rounded-full bg-red-500 text-white font-bold">${totalCont}</span>` : '');
+    const chevron = temSub ? `<span class="text-slate-400 text-[10px] inline-block transition-transform ${aberto ? 'rotate-90' : ''}">▶</span>` : '';
+    const clique = temSub ? `HUB.alternar('${m.id}')` : `HUB.ir('${m.id}')`;
+    const estilo = ativo && !temSub ? 'menu-ativo' : ativo ? 'text-slate-900 font-semibold' : 'text-slate-700';
+
+    let html = `<button onclick="${clique}" class="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-left hover:bg-slate-50 ${estilo}">
+        <span class="w-6 text-center">${m.icone || '•'}</span>
+        <span class="truncate">${esc(m.nome)}</span>
+        <span class="ml-auto flex items-center gap-1.5">${badge}${chevron}</span>
+      </button>`;
+
+    if (aberto) {
+      html += `<div class="ml-5 pl-3 border-l border-slate-200 my-1 space-y-0.5">${m.menu.map(i => {
+        const sel = ativo && this.atual.vista?.id === i.id;
+        const n = cont[i.id];
+        return `<button onclick="HUB.ir('${m.id}','${i.id}')" class="w-full flex items-center gap-2 px-3 py-1.5 rounded-lg text-left text-[13px] hover:bg-slate-50 ${sel ? 'menu-ativo' : 'text-slate-600'}">
+            <span class="w-5 text-center text-xs">${i.icone || '•'}</span>
+            <span class="truncate">${esc(i.nome)}</span>
+            ${n ? `<span class="ml-auto text-[10px] min-w-[18px] text-center px-1.5 py-0.5 rounded-full bg-red-100 text-red-700 font-bold">${n}</span>` : ''}
+          </button>`;
+      }).join('')}</div>`;
+    }
+    return html;
+  },
+  alternar(id) {
+    if (this.abertos.has(id)) this.abertos.delete(id); else this.abertos.add(id);
+    this.renderMenu();
+  },
+  abrirMenu() { $('sidebar').classList.remove('-translate-x-full'); $('menu-fundo').classList.remove('hidden'); },
+  fecharMenu() { $('sidebar').classList.add('-translate-x-full'); $('menu-fundo').classList.add('hidden'); },
+
+  /* ---------- Cabeçalho: caminho, título, ações e separadores ---------- */
+  renderCabecalho() {
+    const { mod, vista } = this.atual;
+    $('breadcrumb').innerHTML = [mod.grupo, mod.nome].filter(Boolean).map(esc).join(' <span class="mx-1">›</span> ');
+    $('titulo').textContent = vista ? vista.nome : mod.nome;
+    const podeAcoes = mod.acoes && (!mod.precisaDados || this.db[mod.id]);
+    $('acoes-topo').innerHTML = podeAcoes ? (mod.acoes(vista?.id, this.db[mod.id]) || '') : '';
+    const tabs = mod.menu?.length > 1;
+    $('subtabs').classList.toggle('hidden', !tabs);
+    $('subtabs').innerHTML = tabs ? mod.menu.map(i =>
+      `<button onclick="HUB.ir('${mod.id}','${i.id}')" class="py-2.5 whitespace-nowrap ${vista?.id === i.id ? 'tab-active' : 'hover:text-slate-900'}">${esc(i.nome)}</button>`
+    ).join('') : '';
+  },
+
+  /* ---------- Formulários genéricos ----------
+     campos: lista de campos ou de linhas (array = campos lado a lado)
+     campo: { n:nome, l:rótulo, t:'text|number|date|email|select|checks|textarea|hidden|divisor',
+              req, ph, opcoes, mono, ajuda } */
+  formulario({ titulo, modulo, tabela, item = {}, campos, botao = 'Guardar', cor = 'bg-blue-600 hover:bg-blue-700' }) {
+    this._form = { modulo, tabela, campos, botao };
+    $('modal-titulo').textContent = titulo;
+    const campo = f => {
+      let v = item[f.n] ?? '';
+      if (f.t === 'date') v = String(v).slice(0, 10);
+      if (f.t === 'hidden') return `<input type="hidden" name="${f.n}" value="${esc(v)}">`;
+      if (f.t === 'divisor') return `<div class="pt-1"><hr>${f.l ? `<div class="text-[11px] font-semibold text-slate-400 uppercase tracking-wider mt-3">${esc(f.l)}</div>` : ''}</div>`;
+      const cls = `w-full border border-slate-300 rounded-lg p-2 focus:outline-none focus:border-blue-600 ${f.mono ? 'font-mono' : ''}`;
+      const req = f.req ? 'required' : '';
+      let input;
+      if (f.t === 'select') {
+        input = `<select name="${f.n}" class="${cls}" ${req}>${(f.opcoes || []).map(o => {
+          const ov = typeof o === 'object' ? o.v : o, ol = typeof o === 'object' ? o.l : o;
+          return `<option value="${esc(ov)}" ${String(v) === String(ov) ? 'selected' : ''}>${esc(ol)}</option>`;
+        }).join('')}</select>`;
+      } else if (f.t === 'checks') {
+        const sel = String(v).split(',').map(s => s.trim());
+        input = `<div class="flex flex-wrap gap-x-4 gap-y-2 p-2.5 border border-slate-200 rounded-lg">${(f.opcoes || []).map(o =>
+          `<label class="flex items-center gap-1.5"><input type="checkbox" name="${f.n}" value="${esc(o.v)}" ${sel.includes(String(o.v)) ? 'checked' : ''}> ${esc(o.l)}</label>`
+        ).join('')}</div>`;
+      } else if (f.t === 'textarea') {
+        input = `<textarea name="${f.n}" rows="3" class="${cls}" ${req}>${esc(v)}</textarea>`;
+      } else {
+        input = `<input name="${f.n}" type="${f.t || 'text'}" ${f.t === 'number' ? 'step="0.01"' : ''} value="${esc(v)}" ${f.ph ? `placeholder="${esc(f.ph)}"` : ''} ${req} class="${cls}">`;
+      }
+      return `<div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">${esc(f.l)}${f.req ? ' <span class="text-red-500">*</span>' : ''}</label>
+          ${input}${f.ajuda ? `<p class="text-[11px] text-slate-400 mt-1">${esc(f.ajuda)}</p>` : ''}
+        </div>`;
+    };
+    const linhas = campos.map(l => Array.isArray(l)
+      ? `<div class="grid grid-cols-1 sm:grid-cols-${l.length} gap-3">${l.map(campo).join('')}</div>`
+      : campo(l)).join('');
+    $('modal-form').innerHTML = `<input type="hidden" name="ID" value="${esc(item.ID || '')}">${linhas}
+      <button id="btn-modal" type="submit" class="w-full ${cor} text-white py-2.5 rounded-lg font-semibold">${esc(botao)}</button>`;
+    $('modal').classList.remove('hidden');
+    $('modal').classList.add('flex');
+  },
+  fecharModal() { $('modal').classList.add('hidden'); $('modal').classList.remove('flex'); },
+  async submeter(e) {
+    e.preventDefault();
+    const { modulo, tabela, campos, botao } = this._form;
+    const fd = new FormData(e.target);
+    const registo = {};
+    fd.forEach((v, k) => { registo[k] = v; });
+    campos.flat().filter(f => f.t === 'checks').forEach(f => { registo[f.n] = fd.getAll(f.n).join(','); });
+    const btn = $('btn-modal');
+    btn.disabled = true; btn.textContent = 'A guardar…';
+    try {
+      this.db[modulo] = await this.api('dados.guardar', { modulo, tabela, registo });
+      this.fecharModal();
+      toast('Guardado ✓');
+      this.refrescar();
+    } catch (x) {
+      toast(x.message, 'erro');
+      btn.disabled = false; btn.textContent = botao;
+    }
+  },
+
+  /* ---------- Ações sobre registos ---------- */
+  async arquivar(modulo, tabela, id) {
+    if (!confirm('Arquivar este registo?\nDeixa de aparecer na app, mas fica guardado na folha.')) return;
+    await this.comLoader(async () => {
+      this.db[modulo] = await this.api('dados.arquivar', { modulo, tabela, id });
+      toast('Arquivado'); this.refrescar();
+    });
+  },
+  async apagar(modulo, tabela, id) {
+    if (!confirm('Apagar DEFINITIVAMENTE este registo?\nEsta ação não pode ser desfeita.')) return;
+    await this.comLoader(async () => {
+      this.db[modulo] = await this.api('dados.apagar', { modulo, tabela, id });
+      toast('Apagado'); this.refrescar();
+    });
+  },
+  async acao(modulo, acao, params = {}, msg = 'Feito ✓') {
+    await this.comLoader(async () => {
+      this.db[modulo] = await this.api('modulo.acao', { modulo, acao, params });
+      toast(msg); this.refrescar();
+    });
+  },
+  /** Botões padrão de cada linha: Editar · Arquivar · Apagar (só admin) */
+  botoesLinha(modulo, tabela, id, editar) {
+    return `<button onclick="${editar}" class="text-blue-600 hover:underline text-xs">Editar</button>
+      <button onclick="HUB.arquivar('${modulo}','${tabela}','${esc(id)}')" class="text-slate-500 hover:underline text-xs ml-2">Arquivar</button>
+      ${this.isAdmin() ? `<button onclick="HUB.apagar('${modulo}','${tabela}','${esc(id)}')" class="text-red-500 hover:underline text-xs ml-2">Apagar</button>` : ''}`;
+  }
+};
+
+/* ================================================================
+   MÓDULO: INÍCIO (painel geral)
+   ================================================================ */
+HUB.registar({
+  id: 'inicio', nome: 'Início', icone: '🏠', grupo: '', sempre: true,
+  async preparar() {
+    await Promise.all(HUB.visiveis()
+      .filter(m => m.precisaDados && m.alertas && !m.emBreve)
+      .map(m => HUB.carregar(m.id).catch(() => null)));
+  },
+  render(_, el) {
+    const mods = HUB.visiveis().filter(m => m.id !== 'inicio' && m.grupo !== 'Sistema');
+    const alertas = mods.flatMap(m => (m.alertas && HUB.db[m.id]) ? m.alertas(HUB.db[m.id]).map(a => ({ ...a, mod: m })) : []);
+    const cores = { vermelho: 'bg-red-50 border-red-200 text-red-900', amarelo: 'bg-amber-50 border-amber-200 text-amber-900', azul: 'bg-blue-50 border-blue-200 text-blue-900' };
+    const h = new Date().getHours();
+    const saud = h < 12 ? 'Bom dia' : h < 20 ? 'Boa tarde' : 'Boa noite';
+    const nome = String(HUB.user.nome || '').split(' ')[0];
+
+    el.innerHTML = `<div class="space-y-6">
+      <div>
+        <h2 class="text-2xl font-bold text-slate-900">${saud}, ${esc(nome)} 👋</h2>
+        <p class="text-sm text-slate-500">O que precisa de atenção na família.</p>
+      </div>
+
+      <div class="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
+        <h3 class="font-bold text-slate-800 mb-3 flex items-center gap-2">Precisa de atenção
+          ${alertas.length ? `<span class="text-xs px-2 py-0.5 rounded-full bg-red-500 text-white">${alertas.length}</span>` : ''}</h3>
+        <div class="space-y-2">${alertas.length ? alertas.map(a => `
+          <button onclick="HUB.ir('${a.mod.id}','${a.vista || ''}')" class="w-full text-left p-3 rounded-lg border flex items-center gap-3 hover:shadow-sm ${cores[a.nivel] || cores.azul}">
+            <span class="text-lg">${a.mod.icone}</span>
+            <div class="flex-1 min-w-0">
+              <div class="font-semibold text-sm truncate">${esc(a.titulo)}</div>
+              <div class="text-xs opacity-80 truncate">${esc(a.mod.nome)}${a.detalhe ? ' · ' + esc(a.detalhe) : ''}</div>
+            </div>
+            <span class="opacity-60">›</span>
+          </button>`).join('') : UI.vazio('Está tudo em dia ✓')}
+        </div>
+      </div>
+
+      <div>
+        <h3 class="text-xs font-semibold uppercase tracking-wider text-slate-400 mb-3">Módulos</h3>
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">${mods.map(m => `
+          <div class="bg-white p-5 rounded-xl border border-slate-200 shadow-sm flex flex-col ${m.emBreve ? 'opacity-70' : ''}">
+            <div class="flex items-center gap-3">
+              <div class="w-11 h-11 rounded-xl bg-slate-100 flex items-center justify-center text-xl">${m.icone}</div>
+              <div class="flex-1 min-w-0">
+                <div class="font-bold text-slate-900 truncate">${esc(m.nome)}</div>
+                <div class="text-xs text-slate-500">${esc(m.grupo || '')}</div>
+              </div>
+              ${m.emBreve ? UI.badge('em breve', 'bg-amber-100 text-amber-800') : ''}
+            </div>
+            <p class="text-xs text-slate-500 mt-3 flex-1">${esc(m.descricao || '')}</p>
+            <div class="flex flex-wrap gap-1.5 mt-4">${(m.menu || []).map(i =>
+              `<button onclick="HUB.ir('${m.id}','${i.id}')" class="text-xs px-2.5 py-1 rounded-lg bg-slate-50 border border-slate-200 hover:bg-blue-50 hover:border-blue-200">${i.icone || ''} ${esc(i.nome)}</button>`).join('')}
+            </div>
+          </div>`).join('')}
+        </div>
+      </div>
+    </div>`;
+  }
+});
+
+/* ================================================================
+   MÓDULO: LAR & REEMBOLSOS
+   ================================================================ */
+const LAR = {
+  filtro: 'todas',
+  db: () => HUB.db.lar,
+  pag: (db, id) => db.PAGAMENTOS.find(p => p.ID === id),
+  conta: (db, id) => db.CONTAS.find(c => c.ID === id),
+  semFatura: db => db.DESPESAS.filter(d => !d.NumFatura),
+  pendentes: db => db.REEMBOLSOS.filter(r => r.Estado !== 'Aceite/Pago' && r.Estado !== 'Recusado'),
+  totais(db) {
+    const pago = db.PAGAMENTOS.reduce((s, p) => s + Number(p.Valor || 0), 0);
+    const faturado = db.DESPESAS.filter(d => d.NumFatura).reduce((s, d) => s + Number(d.Valor || 0), 0);
+    const recuperado = db.REEMBOLSOS.filter(r => r.Estado === 'Aceite/Pago').reduce((s, r) => s + Number(r.ValorEfetivo || 0), 0);
+    return { pago, faturado, recuperado, liquido: pago - recuperado };
+  },
+  porData: (lista, campo) => [...lista].sort((a, b) => String(b[campo] || '9999').localeCompare(String(a[campo] || '9999'))),
+
+  vistas: {
+    resumo(db) {
+      const t = LAR.totais(db), semF = LAR.semFatura(db), pend = LAR.pendentes(db);
+      return `<div class="space-y-6">
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          ${UI.kpi('Total transferido', fmtEur(t.pago))}
+          ${UI.kpi('Total com fatura emitida', fmtEur(t.faturado))}
+          ${UI.kpi('Reembolsado (ADSE + EDP)', fmtEur(t.recuperado), 'emerald')}
+          ${UI.kpi('Custo líquido real', fmtEur(t.liquido), 'blue')}
+        </div>
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          ${UI.painel('Faturas em falta (já pagas)', 'red', semF.length ? semF.map(d => {
+            const p = LAR.pag(db, d.PagamentoID);
+            return `<div class="p-3 bg-red-50 border border-red-200 rounded-lg flex justify-between items-center gap-2">
+              <div><div class="font-semibold text-red-900">${esc(d.Descricao)} (${fmtEur(d.Valor)})</div>
+              <div class="text-xs text-red-700">Pago a ${fmtData(p?.Data)}</div></div>
+              <button onclick="LAR.formDespesa('${esc(d.ID)}')" class="text-xs bg-red-600 text-white px-2.5 py-1 rounded whitespace-nowrap">Registar fatura</button>
+            </div>`;
+          }).join('') : UI.vazio('Todas as despesas registadas já têm fatura.'))}
+          ${UI.painel('Reembolsos pendentes (ADSE / EDP)', 'amber', pend.length ? pend.map(r => {
+            const d = db.DESPESAS.find(x => x.ID === r.DespesaID);
+            return `<div class="p-3 bg-amber-50 border border-amber-200 rounded-lg flex justify-between items-center gap-2">
+              <div><div class="font-semibold text-amber-900">${esc(r.Entidade)} — ${esc(d?.Descricao || '')}</div>
+              <div class="text-xs text-amber-700">Pedido: ${fmtEur(r.ValorPedido)} · ${fmtData(r.DataPedido)}${r.CodigoPedido ? ' · Cód: ' + esc(r.CodigoPedido) : ''}</div></div>
+              <button onclick="LAR.formReembolso('${esc(r.ID)}')" class="text-xs bg-amber-600 text-white px-2.5 py-1 rounded">Atualizar</button>
+            </div>`;
+          }).join('') : UI.vazio('Sem pedidos de reembolso à espera de resposta.'))}
+        </div>
+      </div>`;
+    },
+
+    faturas(db) {
+      let lista = LAR.porData(db.DESPESAS, 'DataFatura');
+      if (LAR.filtro === 'falta') lista = lista.filter(d => !d.NumFatura);
+      if (LAR.filtro === 'reembolso') lista = lista.filter(d => d.ElegivelReembolso === 'Sim');
+      const f = (id, txt, cls) => `<button onclick="LAR.filtro='${id}';HUB.refrescar()" class="px-3 py-1.5 text-xs rounded-lg border font-medium ${cls} ${LAR.filtro === id ? 'ring-2 ring-offset-1 ring-blue-500' : ''}">${txt}</button>`;
+      const linhas = lista.map(d => {
+        const p = LAR.pag(db, d.PagamentoID);
+        const reembs = db.REEMBOLSOS.filter(r => r.DespesaID === d.ID);
+        const fat = d.NumFatura ? `<span class="font-mono font-semibold text-slate-800">${esc(d.NumFatura)}</span>` : UI.badge('Fatura em falta', 'bg-red-100 text-red-700');
+        const rb = reembs.map(r => {
+          const ok = r.Estado === 'Aceite/Pago';
+          return `<span class="inline-block px-2 py-0.5 text-xs rounded mr-1 ${ok ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}">${esc(r.Entidade)}: ${ok ? fmtEur(r.ValorEfetivo) : 'Ped. ' + fmtEur(r.ValorPedido)}</span>`;
+        }).join('');
+        return `<tr>
+          <td class="p-3">${fat}</td>
+          <td class="p-3 text-slate-600 whitespace-nowrap">${fmtData(d.DataFatura)}</td>
+          <td class="p-3 font-medium">${esc(d.Descricao)}<div class="text-xs text-slate-400">${esc(d.Categoria)}</div></td>
+          <td class="p-3 text-right font-semibold whitespace-nowrap ${Number(d.Valor) < 0 ? 'text-purple-600' : ''}">${fmtEur(d.Valor)}</td>
+          <td class="p-3 text-xs text-slate-600 whitespace-nowrap">${p ? `${fmtData(p.Data)} (${fmtEur(p.Valor)})` : '<span class="text-amber-600">Por pagar</span>'}</td>
+          <td class="p-3">${rb || (d.ElegivelReembolso === 'Sim' ? '<span class="text-xs text-blue-600">Elegível</span>' : '-')}</td>
+          <td class="p-3 text-right whitespace-nowrap">${HUB.botoesLinha('lar', 'DESPESAS', d.ID, `LAR.formDespesa('${esc(d.ID)}')`)}</td>
+        </tr>`;
+      }).join('');
+      return `<div class="space-y-4">
+        <div class="flex flex-wrap gap-2">
+          ${f('todas', 'Todas', 'bg-white border-slate-300')}
+          ${f('falta', `Sem fatura (${LAR.semFatura(db).length})`, 'bg-red-50 text-red-700 border-red-200')}
+          ${f('reembolso', 'Elegíveis a reembolso', 'bg-blue-50 text-blue-700 border-blue-200')}
+        </div>
+        ${UI.tabela([{ l: 'Nº Fatura' }, { l: 'Data' }, { l: 'Descrição' }, { l: 'Valor', dir: 1 }, { l: 'Pagamento' }, { l: 'Reembolsos' }, { l: 'Ações', dir: 1 }], linhas, 'Sem faturas neste filtro.')}
+      </div>`;
+    },
+
+    pagamentos(db) {
+      const linhas = LAR.porData(db.PAGAMENTOS, 'Data').map(p => {
+        const c = LAR.conta(db, p.ContaID);
+        const itens = db.DESPESAS.filter(d => d.PagamentoID === p.ID);
+        const soma = itens.reduce((s, d) => s + Number(d.Valor || 0), 0);
+        const dif = Number(p.Valor) - soma;
+        return `<tr>
+          <td class="p-3 font-medium whitespace-nowrap">${fmtData(p.Data)}</td>
+          <td class="p-3 text-xs"><div class="font-semibold text-slate-700">${esc(c ? c.Nome : 'Conta não definida')}</div><div class="font-mono text-slate-400">${esc(c ? c.NIB : '')}</div></td>
+          <td class="p-3">${esc(p.Descricao)}</td>
+          <td class="p-3 text-right font-bold whitespace-nowrap">${fmtEur(p.Valor)}</td>
+          <td class="p-3 text-right whitespace-nowrap ${Math.abs(dif) > 0.01 ? 'text-amber-600 font-semibold' : 'text-emerald-600'}">${fmtEur(soma)}${Math.abs(dif) > 0.01 ? `<div class="text-[11px]">dif. ${fmtEur(dif)}</div>` : ''}</td>
+          <td class="p-3 text-xs space-y-1">${itens.map(i => `<div>• ${esc(i.Descricao)}: <strong>${i.NumFatura ? esc(i.NumFatura) : '<span class="text-red-600">SEM FATURA</span>'}</strong> (${fmtEur(i.Valor)})</div>`).join('') || '<span class="text-slate-400">Nenhum item associado</span>'}</td>
+          <td class="p-3 text-right whitespace-nowrap">${HUB.botoesLinha('lar', 'PAGAMENTOS', p.ID, `LAR.formPagamento('${esc(p.ID)}')`)}</td>
+        </tr>`;
+      }).join('');
+      return UI.tabela([{ l: 'Data' }, { l: 'Conta / NIB destino' }, { l: 'Descrição' }, { l: 'Valor pago', dir: 1 }, { l: 'Faturado', dir: 1 }, { l: 'Itens associados' }, { l: 'Ações', dir: 1 }], linhas, 'Ainda não há pagamentos.');
+    },
+
+    reembolsos(db) {
+      const eleg = LAR.porData(db.DESPESAS.filter(d => d.ElegivelReembolso === 'Sim' && Number(d.Valor) > 0), 'DataFatura');
+      return `<div class="space-y-4">
+        <div class="bg-blue-50 border border-blue-200 p-4 rounded-xl text-sm text-blue-900">
+          <strong>Como funciona:</strong> submete à <strong>ADSE</strong> ou à <strong>EDP</strong> por qualquer ordem. Regista o <em>Valor pedido (X)</em>; quando for aceite, edita o pedido e indica o <em>Valor efetivo (Y)</em> e a data — o remanescente atualiza sozinho.
+        </div>
+        ${eleg.length ? eleg.map(d => {
+          const pedidos = db.REEMBOLSOS.filter(r => r.DespesaID === d.ID);
+          const recebido = pedidos.filter(r => r.Estado === 'Aceite/Pago').reduce((s, r) => s + Number(r.ValorEfetivo || 0), 0);
+          const rem = Math.max(0, Number(d.Valor) - recebido);
+          return `<div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm space-y-3">
+            <div class="flex flex-wrap justify-between items-center gap-2 border-b pb-2">
+              <div>
+                <span class="font-bold text-slate-900">${esc(d.Descricao)}</span>
+                <span class="text-xs ml-2 px-2 py-0.5 rounded bg-slate-100 font-mono">${esc(d.NumFatura || 'SEM FATURA')}</span>
+                <div class="text-xs text-slate-500 mt-0.5">Despesa: <strong>${fmtEur(d.Valor)}</strong> · Recebido: <strong class="text-emerald-600">${fmtEur(recebido)}</strong> · Remanescente: <strong class="text-blue-600">${fmtEur(rem)}</strong></div>
+              </div>
+              ${rem > 0 ? `<button onclick="LAR.formReembolso(null,'${esc(d.ID)}',${rem})" class="text-xs bg-blue-600 hover:bg-blue-700 text-white px-3 py-1.5 rounded-lg">+ Pedido ADSE / EDP</button>` : UI.badge('Totalmente reembolsada', 'bg-emerald-100 text-emerald-800')}
+            </div>
+            <div class="space-y-2">${pedidos.length ? pedidos.map((r, i) => {
+              const cor = r.Estado === 'Aceite/Pago' ? 'bg-emerald-100 text-emerald-800' : r.Estado === 'Recusado' ? 'bg-red-100 text-red-800' : 'bg-amber-100 text-amber-800';
+              return `<div class="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-lg bg-slate-50 border border-slate-200 text-xs">
+                <div>
+                  <span class="font-bold text-slate-800">${i + 1}º pedido: ${esc(r.Entidade)}</span>
+                  ${r.CodigoPedido ? `<span class="ml-2 font-mono bg-white px-1.5 py-0.5 border rounded">Cód: ${esc(r.CodigoPedido)}</span>` : ''}
+                  <div class="text-slate-500 mt-1">Pedido a ${fmtData(r.DataPedido)} · X = <strong>${fmtEur(r.ValorPedido)}</strong>
+                  ${r.Estado === 'Aceite/Pago' ? ` → <span class="text-emerald-700 font-bold">Y = ${fmtEur(r.ValorEfetivo)} em ${fmtData(r.DataReembolso)}</span>` : ''}</div>
+                </div>
+                <div class="flex items-center gap-2">${UI.badge(r.Estado, cor)} ${HUB.botoesLinha('lar', 'REEMBOLSOS', r.ID, `LAR.formReembolso('${esc(r.ID)}')`)}</div>
+              </div>`;
+            }).join('') : UI.vazio('Ainda não foi submetido nenhum pedido para esta despesa.')}</div>
+          </div>`;
+        }).join('') : UI.vazio('Não há despesas marcadas como elegíveis a reembolso.')}
+      </div>`;
+    },
+
+    extrato(db) {
+      const falta = LAR.semFatura(db);
+      let txt = 'Olá, segue o resumo atualizado dos nossos pagamentos e faturas:\n\n';
+      if (falta.length) {
+        txt += '📌 FATURAS EM FALTA (já transferidas):\n';
+        falta.forEach(d => {
+          const p = LAR.pag(db, d.PagamentoID);
+          txt += `- ${d.Descricao}: ${fmtEur(d.Valor)} (pago na transferência de ${p ? fmtData(p.Data) : 'data a confirmar'}${p ? ', no valor total de ' + fmtEur(p.Valor) : ''})\n`;
+        });
+        txt += '\n';
+      } else {
+        txt += '✅ Temos todas as faturas emitidas até ao momento.\n\n';
+      }
+      txt += '📋 ÚLTIMOS PAGAMENTOS EFETUADOS:\n';
+      LAR.porData(db.PAGAMENTOS, 'Data').slice(0, 5).reverse().forEach(p => {
+        const itens = db.DESPESAS.filter(d => d.PagamentoID === p.ID);
+        const fats = itens.map(i => `${i.Descricao} (${i.NumFatura || 'FALTA FATURA'})`).join(' + ');
+        txt += `- ${fmtData(p.Data)}: ${fmtEur(p.Valor)} → ${fats || p.Descricao}\n`;
+      });
+      return `<div class="bg-white p-5 rounded-xl border border-slate-200 shadow-sm space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div><h2 class="font-bold text-slate-800">Mensagem para o lar (WhatsApp / Email)</h2>
+          <p class="text-xs text-slate-500">O que já foi pago e que faturas faltam, em texto simples.</p></div>
+          <button onclick="LAR.copiarExtrato()" class="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-medium px-4 py-2 rounded-lg">Copiar texto</button>
+        </div>
+        <textarea id="texto-lar" rows="14" class="w-full p-3 text-sm bg-slate-50 border border-slate-300 rounded-lg font-mono">${esc(txt)}</textarea>
+      </div>`;
+    },
+
+    contas(db) {
+      return `<div class="grid grid-cols-1 md:grid-cols-2 gap-3">${db.CONTAS.length ? db.CONTAS.map(c => `
+        <div class="bg-white p-4 border border-slate-200 rounded-xl shadow-sm flex justify-between items-start gap-3">
+          <div class="min-w-0">
+            <div class="font-bold text-slate-800">${esc(c.Nome)}</div>
+            <div class="font-mono text-xs text-blue-700 mt-0.5 break-all">${esc(c.NIB)}</div>
+            <div class="text-xs text-slate-400 mt-0.5">${esc(c.Notas || '')}</div>
+          </div>
+          <div class="whitespace-nowrap">${HUB.botoesLinha('lar', 'CONTAS', c.ID, `LAR.formConta('${esc(c.ID)}')`)}</div>
+        </div>`).join('') : UI.vazio('Ainda não há contas registadas.')}</div>`;
+    }
+  },
+
+  /* ---------- Formulários ---------- */
+  formConta(id) {
+    const item = id ? LAR.db().CONTAS.find(c => c.ID === id) : {};
+    HUB.formulario({
+      titulo: id ? 'Editar conta / NIB' : 'Nova conta / NIB', modulo: 'lar', tabela: 'CONTAS', item,
+      campos: [
+        { n: 'Nome', l: 'Nome da conta', req: 1, ph: 'Ex: Lar - Mensalidade' },
+        { n: 'NIB', l: 'NIB / IBAN', req: 1, mono: 1 },
+        { n: 'Notas', l: 'Notas' }
+      ]
+    });
+  },
+  formPagamento(id) {
+    const db = LAR.db();
+    const item = id ? db.PAGAMENTOS.find(p => p.ID === id) : { Data: hoje() };
+    HUB.formulario({
+      titulo: id ? 'Editar pagamento' : 'Registar pagamento', modulo: 'lar', tabela: 'PAGAMENTOS', item,
+      botao: 'Guardar pagamento', cor: 'bg-slate-800 hover:bg-slate-900',
+      campos: [
+        [{ n: 'Data', l: 'Data da transferência', t: 'date', req: 1 }, { n: 'Valor', l: 'Valor pago (€)', t: 'number', req: 1 }],
+        { n: 'ContaID', l: 'Conta / NIB de destino', t: 'select', req: 1, opcoes: db.CONTAS.map(c => ({ v: c.ID, l: `${c.Nome} (${c.NIB})` })) },
+        { n: 'Descricao', l: 'Descrição', req: 1, ph: 'Ex: Mensalidade Dezembro + Fisio' },
+        { n: 'Notas', l: 'Notas' }
+      ]
+    });
+  },
+  formDespesa(id) {
+    const db = LAR.db();
+    const item = id ? db.DESPESAS.find(d => d.ID === id) : { Categoria: 'Mensalidade', ElegivelReembolso: 'Não' };
+    HUB.formulario({
+      titulo: id ? 'Editar fatura / despesa' : 'Nova fatura / despesa', modulo: 'lar', tabela: 'DESPESAS', item,
+      botao: 'Guardar despesa',
+      campos: [
+        [{ n: 'NumFatura', l: 'Nº fatura', ph: 'Ex: FR 2.2026/300', ajuda: 'Vazio se a fatura ainda não chegou.' }, { n: 'DataFatura', l: 'Data da fatura', t: 'date' }],
+        { n: 'Descricao', l: 'Descrição', req: 1, ph: 'Ex: Fisioterapia Dezembro' },
+        [{ n: 'Categoria', l: 'Categoria', t: 'select', opcoes: ['Mensalidade', 'Fisioterapia', 'Saúde/Outro', 'Nota de Crédito'] },
+         { n: 'Valor', l: 'Valor (€)', t: 'number', req: 1, ajuda: 'Negativo nas notas de crédito.' },
+         { n: 'ElegivelReembolso', l: 'Reembolso?', t: 'select', opcoes: ['Não', 'Sim'] }],
+        { n: 'PagamentoID', l: 'Associar ao pagamento', t: 'select',
+          opcoes: [{ v: '', l: '— Ainda por pagar —' }, ...LAR.porData(db.PAGAMENTOS, 'Data').map(p => ({ v: p.ID, l: `${fmtData(p.Data)} | ${fmtEur(p.Valor)} — ${p.Descricao}` }))] },
+        { n: 'Notas', l: 'Notas' }
+      ]
+    });
+  },
+  formReembolso(id, despesaId, remanescente) {
+    const db = LAR.db();
+    const item = id ? db.REEMBOLSOS.find(r => r.ID === id)
+      : { DespesaID: despesaId, ValorPedido: remanescente, Estado: 'Submetido', DataPedido: hoje() };
+    const d = db.DESPESAS.find(x => x.ID === item.DespesaID);
+    HUB.formulario({
+      titulo: (id ? 'Editar pedido' : 'Novo pedido ADSE / EDP') + (d ? ' — ' + d.Descricao : ''),
+      modulo: 'lar', tabela: 'REEMBOLSOS', item, botao: 'Guardar reembolso',
+      campos: [
+        { n: 'DespesaID', t: 'hidden' },
+        [{ n: 'Entidade', l: 'Entidade', t: 'select', opcoes: ['ADSE', 'EDP'] }, { n: 'CodigoPedido', l: 'Código do pedido (portal)', mono: 1, ph: 'Ex: PED-98432' }],
+        [{ n: 'DataPedido', l: 'Data de submissão', t: 'date' }, { n: 'ValorPedido', l: 'Valor pedido X (€)', t: 'number', req: 1 }],
+        { t: 'divisor', l: 'Resposta da entidade' },
+        [{ n: 'Estado', l: 'Estado', t: 'select', opcoes: ['Submetido', 'Aceite/Pago', 'Recusado'] },
+         { n: 'ValorEfetivo', l: 'Valor efetivo Y (€)', t: 'number' },
+         { n: 'DataReembolso', l: 'Data do reembolso', t: 'date' }],
+        { n: 'Notas', l: 'Notas' }
+      ]
+    });
+  },
+
+  copiarExtrato() {
+    const el = $('texto-lar');
+    const ok = () => toast('Texto copiado — cola no WhatsApp ou email');
+    if (navigator.clipboard?.writeText) navigator.clipboard.writeText(el.value).then(ok).catch(() => { el.select(); document.execCommand('copy'); ok(); });
+    else { el.select(); document.execCommand('copy'); ok(); }
+  },
+  importar() {
+    if (!confirm('Importar o histórico de 2026 do Excel base?\nSó escreve em tabelas que estejam vazias.')) return;
+    HUB.acao('lar', 'importarHistorico2026', {}, 'Histórico importado ✓');
+  }
+};
+
+HUB.registar({
+  id: 'lar', nome: 'Lar & Reembolsos', icone: '🧓', grupo: 'Cuidados & Saúde', precisaDados: true,
+  descricao: 'Pagamentos ao lar, faturas em falta, NIBs e reembolsos ADSE / EDP.',
+  menu: [
+    { id: 'resumo', nome: 'Resumo & Alertas', icone: '📊' },
+    { id: 'faturas', nome: 'Faturas & Despesas', icone: '🧾' },
+    { id: 'pagamentos', nome: 'Pagamentos', icone: '💶' },
+    { id: 'reembolsos', nome: 'Reembolsos ADSE / EDP', icone: '↩️' },
+    { id: 'extrato', nome: 'Extrato para o Lar', icone: '💬' },
+    { id: 'contas', nome: 'Contas & NIBs', icone: '🏦' }
+  ],
+  contadores: db => ({ faturas: LAR.semFatura(db).length, reembolsos: LAR.pendentes(db).length }),
+  alertas(db) {
+    const out = LAR.semFatura(db).map(d => ({
+      nivel: 'vermelho', vista: 'faturas',
+      titulo: `Fatura em falta: ${d.Descricao}`,
+      detalhe: `${fmtEur(d.Valor)} · pago a ${fmtData(LAR.pag(db, d.PagamentoID)?.Data)}`
+    }));
+    const pend = LAR.pendentes(db);
+    if (pend.length) out.push({
+      nivel: 'amarelo', vista: 'reembolsos',
+      titulo: `${pend.length} pedido(s) de reembolso à espera de resposta`,
+      detalhe: fmtEur(pend.reduce((s, r) => s + Number(r.ValorPedido || 0), 0)) + ' pedidos'
+    });
+    return out;
+  },
+  acoes(vista, db) {
+    const out = [];
+    if (HUB.isAdmin() && db && !db.PAGAMENTOS.length && !db.DESPESAS.length) {
+      out.push(UI.botao('Importar histórico 2026', 'LAR.importar()', 'bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-300'));
+    }
+    if (['resumo', 'pagamentos'].includes(vista)) out.push(UI.botao('+ Pagamento', 'LAR.formPagamento()', 'bg-slate-800 hover:bg-slate-900 text-white'));
+    if (['resumo', 'faturas'].includes(vista)) out.push(UI.botao('+ Fatura / Despesa', 'LAR.formDespesa()'));
+    if (vista === 'contas') out.push(UI.botao('+ Conta / NIB', 'LAR.formConta()', 'bg-slate-800 hover:bg-slate-900 text-white'));
+    return out.join('');
+  },
+  render(vista, el, db) { el.innerHTML = LAR.vistas[vista](db); }
+});
+
+/* ================================================================
+   MÓDULO: SEGUROS & VIATURAS (em preparação — só o admin vê)
+   Quando o backend estiver pronto: tirar "emBreve", pôr precisaDados: true
+   e escrever as vistas como no módulo LAR.
+   ================================================================ */
+HUB.registar({
+  id: 'seguros', nome: 'Seguros & Viaturas', icone: '🛡️', grupo: 'Casa & Bens', emBreve: true,
+  descricao: 'Apólices por tomador e segurado, viaturas ligadas ao seguro e registo de manutenções.',
+  menu: [
+    { id: 'apolices', nome: 'Apólices', icone: '📄' },
+    { id: 'viaturas', nome: 'Viaturas', icone: '🚗' },
+    { id: 'manutencoes', nome: 'Manutenções', icone: '🔧' },
+    { id: 'documentos', nome: 'Documentos', icone: '📁' }
+  ],
+  render(vista, el) {
+    el.innerHTML = `<div class="bg-white p-8 rounded-xl border border-dashed border-slate-300 text-center space-y-2">
+      <div class="text-4xl">🛡️</div>
+      <h2 class="font-bold text-slate-800">Módulo em preparação</h2>
+      <p class="text-sm text-slate-500 max-w-md mx-auto">A app de seguros e manutenção automóvel vai ser migrada para aqui. Os submenus já estão previstos; esta página fica visível apenas para o administrador até estar pronta.</p>
+    </div>`;
+  }
+});
+
+/* ================================================================
+   MÓDULO: ADMINISTRAÇÃO (só admin)
+   ================================================================ */
+const ADMIN = {
+  nomeModulos(v) {
+    const ids = String(v || '').split(',').map(s => s.trim()).filter(Boolean);
+    if (ids.includes('*')) return 'Todos';
+    return ids.map(id => HUB.catalogo.find(m => m.id === id)?.nome || id).join(', ') || '—';
+  },
+  vistas: {
+    membros(db) {
+      const linhas = db.MEMBROS.map(m => `<tr>
+        <td class="p-3 font-medium">${esc(m.Nome)}${m.Email === HUB.user.email ? ' <span class="text-xs text-slate-400">(tu)</span>' : ''}</td>
+        <td class="p-3 text-slate-600">${esc(m.Email)}</td>
+        <td class="p-3">${m.Papel === 'admin' ? UI.badge('Administrador', 'bg-blue-100 text-blue-800') : UI.badge('Membro', 'bg-slate-100 text-slate-700')}</td>
+        <td class="p-3 text-xs">${m.Papel === 'admin' ? 'Todos' : esc(ADMIN.nomeModulos(m.Modulos))}</td>
+        <td class="p-3">${m.Ativo === 'Não' ? UI.badge('Inativo', 'bg-red-100 text-red-700') : UI.badge('Ativo', 'bg-emerald-100 text-emerald-800')}</td>
+        <td class="p-3 text-right whitespace-nowrap">
+          <button onclick="ADMIN.formMembro('${esc(m.ID)}')" class="text-blue-600 hover:underline text-xs">Editar</button>
+          <button onclick="HUB.apagar('admin','MEMBROS','${esc(m.ID)}')" class="text-red-500 hover:underline text-xs ml-2">Remover</button>
+        </td></tr>`).join('');
+      return `<div class="space-y-4">
+        <div class="bg-blue-50 border border-blue-200 p-4 rounded-xl text-sm text-blue-900">
+          Cada membro entra com o seu email e recebe um código. <strong>Membros</strong> podem registar e editar nos módulos a que têm acesso, e arquivar; só o <strong>administrador</strong> pode apagar definitivamente.
+        </div>
+        ${UI.tabela([{ l: 'Nome' }, { l: 'Email' }, { l: 'Papel' }, { l: 'Módulos' }, { l: 'Estado' }, { l: 'Ações', dir: 1 }], linhas, 'Ainda não há membros.')}
+      </div>`;
+    },
+    modulos() {
+      const mods = HUB.modulos.filter(m => m.id !== 'inicio');
+      return `<div class="space-y-4">
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-3">${mods.map(m => {
+          const ativo = HUB.permitidos.includes(m.id);
+          return `<div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
+            <div class="flex items-center gap-3">
+              <span class="text-xl">${m.icone}</span>
+              <div class="flex-1"><div class="font-bold">${esc(m.nome)}</div><div class="text-xs text-slate-500">${esc(m.grupo || '')} · id: <code>${esc(m.id)}</code></div></div>
+              ${m.emBreve ? UI.badge('Em preparação', 'bg-amber-100 text-amber-800') : ativo ? UI.badge('Ativo', 'bg-emerald-100 text-emerald-800') : UI.badge('Sem backend', 'bg-red-100 text-red-700')}
+            </div>
+            <div class="text-xs text-slate-500 mt-2">${(m.menu || []).map(i => esc(i.nome)).join(' · ')}</div>
+          </div>`;
+        }).join('')}</div>
+        <div class="bg-white p-5 rounded-xl border border-slate-200 shadow-sm text-sm space-y-2">
+          <h3 class="font-bold text-slate-800">Como juntar um módulo novo</h3>
+          <ol class="list-decimal pl-5 space-y-1 text-slate-600">
+            <li>Criar <code>Mod_&lt;Nome&gt;.gs</code> com as tabelas (copiar a estrutura de <code>Mod_Lar.gs</code>).</li>
+            <li>Acrescentar <code>Modulo_&lt;Nome&gt;()</code> à lista <code>listarModulos_()</code> no <code>Core.gs</code>.</li>
+            <li>No <code>Index.html</code>, fazer <code>HUB.registar({...})</code> com grupo, ícone, submenus e vistas.</li>
+            <li>Dar acesso aos membros em <em>Membros &amp; Acessos</em>.</li>
+          </ol>
+        </div>
+      </div>`;
+    },
+    sobre() {
+      return `<div class="bg-white p-5 rounded-xl border border-slate-200 shadow-sm text-sm space-y-2 max-w-xl">
+        <div><span class="text-slate-500">Versão:</span> <strong>${esc(CONFIG.VERSAO)}</strong></div>
+        <div><span class="text-slate-500">Sessão:</span> ${esc(HUB.user.email)} (${HUB.isAdmin() ? 'administrador' : 'membro'})</div>
+        <div class="break-all"><span class="text-slate-500">API:</span> <code class="text-xs">${esc(CONFIG.API_URL)}</code></div>
+        <div class="pt-2">${UI.botao('↻ Recarregar todos os dados', 'HUB.recarregar()', 'bg-slate-800 hover:bg-slate-900 text-white')}</div>
+      </div>`;
+    }
+  },
+  formMembro(id) {
+    const item = id ? HUB.db.admin.MEMBROS.find(m => m.ID === id) : { Papel: 'membro', Ativo: 'Sim' };
+    HUB.formulario({
+      titulo: id ? 'Editar membro' : 'Novo membro', modulo: 'admin', tabela: 'MEMBROS', item,
+      campos: [
+        [{ n: 'Email', l: 'Email', t: 'email', req: 1 }, { n: 'Nome', l: 'Nome', req: 1 }],
+        [{ n: 'Papel', l: 'Papel', t: 'select', opcoes: [{ v: 'membro', l: 'Membro' }, { v: 'admin', l: 'Administrador' }] },
+         { n: 'Ativo', l: 'Estado', t: 'select', opcoes: [{ v: 'Sim', l: 'Ativo' }, { v: 'Não', l: 'Inativo' }] }],
+        { n: 'Modulos', l: 'Módulos com acesso', t: 'checks', ajuda: 'Os administradores têm sempre acesso a tudo.',
+          opcoes: [{ v: '*', l: 'Todos (atuais e futuros)' }, ...HUB.catalogo.map(m => ({ v: m.id, l: m.nome }))] },
+        { n: 'Notas', l: 'Notas' }
+      ]
+    });
+  }
+};
+
+HUB.registar({
+  id: 'admin', nome: 'Administração', icone: '⚙️', grupo: 'Sistema', precisaDados: true,
+  descricao: 'Membros da família, acessos e módulos do Hub.',
+  menu: [
+    { id: 'membros', nome: 'Membros & Acessos', icone: '👥' },
+    { id: 'modulos', nome: 'Módulos', icone: '🧩' },
+    { id: 'sobre', nome: 'Sobre', icone: 'ℹ️' }
+  ],
+  acoes: vista => vista === 'membros' ? UI.botao('+ Membro', 'ADMIN.formMembro()') : '',
+  render(vista, el, db) { el.innerHTML = ADMIN.vistas[vista](db); }
+});
+
+/* ================================================================
+   ARRANQUE
+   ================================================================ */
+document.addEventListener('keydown', e => { if (e.key === 'Escape') { HUB.fecharModal(); HUB.fecharMenu(); } });
+
+window.addEventListener('load', async () => {
+  const email = localStorage.getItem('hub_email');
+  if (email) $('email-input').value = email;
+  if (!HUB.token) return;
+  $('login').classList.add('hidden');
+  $('arranque').classList.remove('hidden');
+  try { HUB.entrar(await HUB.api('hub.inicio')); }
+  catch (e) { HUB.sair(true); }
+});
+</script>
+</body>
+</html>
