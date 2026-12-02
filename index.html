@@ -47,6 +47,9 @@
         <button id="btn-validar" type="submit" class="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-semibold py-2.5 rounded-xl text-sm">Validar e entrar</button>
         <button type="button" onclick="HUB.voltarEmail()" class="w-full text-xs text-slate-500 hover:underline">Alterar email ou reenviar código</button>
       </form>
+      <div class="border-t border-slate-100 pt-3 text-center">
+        <a href="?demo" class="text-xs text-amber-700 hover:underline font-medium">Ver demonstração com dados fictícios →</a>
+      </div>
     </div>
   </div>
 
@@ -80,6 +83,10 @@
 
     <!-- Conteúdo -->
     <div class="lg:pl-72 min-h-screen flex flex-col">
+      <div id="faixa-demo" class="hidden bg-amber-400 text-amber-950 text-xs font-semibold px-4 py-2 flex items-center gap-3 justify-center text-center">
+        <span>🧪 MODO DEMONSTRAÇÃO — dados fictícios. Podes experimentar tudo: nada é gravado na base de dados real.</span>
+        <a href="./" class="underline whitespace-nowrap">Sair da demonstração</a>
+      </div>
       <header class="bg-white border-b border-slate-200 sticky top-0 z-20">
         <div class="max-w-6xl mx-auto px-4 py-3 flex items-center gap-3">
           <button onclick="HUB.abrirMenu()" class="lg:hidden p-2 -ml-2 rounded-lg hover:bg-slate-100 text-lg" aria-label="Abrir menu">☰</button>
@@ -121,6 +128,8 @@ const CONFIG = {
 /* ================================================================
    UTILITÁRIOS
    ================================================================ */
+/* Modo demonstração: abrir o link com ?demo no fim. Dados fictícios, nada é gravado. */
+const DEMO = new URLSearchParams(location.search).has('demo');
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fmtEur = v => Number(v || 0).toLocaleString('pt-PT', { style: 'currency', currency: 'EUR' });
@@ -180,6 +189,7 @@ const HUB = {
 
   /* ---------- API ---------- */
   async api(action, extra = {}) {
+    if (DEMO) return DEMO_API.chamar(action, extra);
     const payload = JSON.stringify({ action, token: this.token, ...extra });
     let json;
     if (window.google && google.script && google.script.run) {
@@ -253,6 +263,7 @@ const HUB = {
     this.render();
   },
   sair(silencioso) {
+    if (DEMO) { location.href = location.pathname; return; }
     if (this.token && !silencioso) {
       this.api('auth.sair').catch(() => {});
     }
@@ -946,11 +957,118 @@ HUB.registar({
 });
 
 /* ================================================================
+   MODO DEMONSTRAÇÃO — dados fictícios em memória (nada é gravado)
+   ================================================================ */
+const DEMO_API = {
+  NUMERICAS: ['Valor', 'ValorPedido', 'ValorEfetivo'],
+  REFS: {
+    lar: {
+      CONTAS: [{ tabela: 'PAGAMENTOS', campo: 'ContaID', rotulo: 'Pagamentos' }],
+      PAGAMENTOS: [{ tabela: 'DESPESAS', campo: 'PagamentoID', rotulo: 'Faturas & Despesas' }],
+      DESPESAS: [{ tabela: 'REEMBOLSOS', campo: 'DespesaID', rotulo: 'Reembolsos' }]
+    }
+  },
+  db: null,
+
+  criarDados() {
+    const CONTAS = [
+      { ID: 'CNT-1', Nome: 'Lar Exemplo - Mensalidade', NIB: 'PT50 0000 1111 2222 3333 4444 5', Notas: 'Conta fictícia' },
+      { ID: 'CNT-2', Nome: 'Lar Exemplo - Despesas & Fisioterapia', NIB: 'PT50 0000 5555 6666 7777 8888 9', Notas: 'Conta fictícia' }
+    ];
+    const PAGAMENTOS = [], DESPESAS = [], REEMBOLSOS = [];
+    const meses = [['06', 'Junho'], ['07', 'Julho'], ['08', 'Agosto'], ['09', 'Setembro'], ['10', 'Outubro'], ['11', 'Novembro']];
+    let nFat = 120;
+    meses.forEach(([mm, nome], i) => {
+      const pag = `PAG-${i + 1}`;
+      PAGAMENTOS.push({ ID: pag, Data: `2026-${mm}-05`, Valor: 1775, ContaID: 'CNT-1', Descricao: `Mensalidade ${nome} + Fisio ${nome}`, Notas: '' });
+      DESPESAS.push({ ID: `DSP-M${i + 1}`, DataFatura: `2026-${mm}-20`, NumFatura: `FR 2026/${nFat++}`, Descricao: `Mensalidade ${nome}`, Categoria: 'Mensalidade', Valor: 1675, PagamentoID: pag, ElegivelReembolso: 'Não', Notas: '' });
+      const semFatura = mm === '10' || mm === '11';
+      DESPESAS.push({ ID: `DSP-F${i + 1}`, DataFatura: semFatura ? '' : `2026-${mm}-20`, NumFatura: semFatura ? '' : `FR 2026/${nFat++}`, Descricao: `Fisioterapia ${nome}`, Categoria: 'Fisioterapia', Valor: 100, PagamentoID: pag, ElegivelReembolso: 'Sim', Notas: semFatura ? 'Fatura por emitir pelo lar' : '' });
+    });
+    // Julho: fisioterapia faturada em duplicado, anulada com nota de crédito
+    DESPESAS.push({ ID: 'DSP-DUP', DataFatura: '2026-07-22', NumFatura: 'FR 2026/131', Descricao: 'Fisioterapia Julho (duplicada)', Categoria: 'Fisioterapia', Valor: 100, PagamentoID: 'PAG-2', ElegivelReembolso: 'Não', Notas: 'Faturada por engano' });
+    DESPESAS.push({ ID: 'DSP-NC', DataFatura: '2026-07-30', NumFatura: 'NC 2026/3', Descricao: 'Anula FR 2026/131', Categoria: 'Nota de Crédito', Valor: -100, PagamentoID: 'PAG-2', ElegivelReembolso: 'Não', Notas: '' });
+    // Farmácia paga à parte, para a conta de despesas
+    PAGAMENTOS.push({ ID: 'PAG-F', Data: '2026-09-12', Valor: 42.3, ContaID: 'CNT-2', Descricao: 'Medicação Setembro', Notas: '' });
+    DESPESAS.push({ ID: 'DSP-FARM', DataFatura: '2026-09-10', NumFatura: 'FT 2026/887', Descricao: 'Farmácia — medicação Setembro', Categoria: 'Saúde/Outro', Valor: 42.3, PagamentoID: 'PAG-F', ElegivelReembolso: 'Sim', Notas: '' });
+    // Uma despesa ainda por pagar
+    DESPESAS.push({ ID: 'DSP-POR', DataFatura: '2026-11-25', NumFatura: 'FR 2026/141', Descricao: 'Cabeleireiro Novembro', Categoria: 'Saúde/Outro', Valor: 35, PagamentoID: '', ElegivelReembolso: 'Não', Notas: '' });
+
+    const r = (ID, DespesaID, Entidade, CodigoPedido, DataPedido, ValorPedido, Estado, ValorEfetivo, DataReembolso, Notas = '') =>
+      REEMBOLSOS.push({ ID, DespesaID, Entidade, CodigoPedido, DataPedido, ValorPedido, Estado, ValorEfetivo, DataReembolso, Notas });
+    r('RMB-1', 'DSP-F1', 'ADSE', 'ADSE-55102', '2026-06-25', 100, 'Aceite/Pago', 80, '2026-07-15');
+    r('RMB-2', 'DSP-F1', 'EDP', 'EDP-7781', '2026-07-16', 20, 'Aceite/Pago', 20, '2026-08-02', 'Remanescente após ADSE');
+    r('RMB-3', 'DSP-F2', 'ADSE', 'ADSE-56220', '2026-07-25', 100, 'Aceite/Pago', 80, '2026-08-18');
+    r('RMB-4', 'DSP-F2', 'EDP', 'EDP-7905', '2026-08-20', 20, 'Submetido', '', '');
+    r('RMB-5', 'DSP-F3', 'ADSE', 'ADSE-57014', '2026-08-25', 100, 'Recusado', '', '', 'Falta prescrição médica');
+    r('RMB-6', 'DSP-F3', 'EDP', 'EDP-8012', '2026-09-03', 100, 'Submetido', '', '');
+    r('RMB-7', 'DSP-F4', 'ADSE', '', '2026-09-28', 100, 'Submetido', '', '');
+    r('RMB-8', 'DSP-FARM', 'ADSE', 'ADSE-57390', '2026-09-15', 42.3, 'Aceite/Pago', 25.38, '2026-10-06', 'Comparticipação parcial');
+
+    const MEMBROS = [
+      { ID: 'MEM-1', Email: 'admin@exemplo.pt', Nome: 'Pedro (demo)', Papel: 'admin', Modulos: '*', Ativo: 'Sim', Notas: '' },
+      { ID: 'MEM-2', Email: 'ana@exemplo.pt', Nome: 'Ana', Papel: 'membro', Modulos: 'lar', Ativo: 'Sim', Notas: 'Acompanha o lar' },
+      { ID: 'MEM-3', Email: 'joao@exemplo.pt', Nome: 'João', Papel: 'membro', Modulos: 'lar', Ativo: 'Não', Notas: 'Acesso suspenso' }
+    ];
+    return { lar: { CONTAS, PAGAMENTOS, DESPESAS, REEMBOLSOS }, admin: { MEMBROS } };
+  },
+
+  copia(o) { return JSON.parse(JSON.stringify(o)); },
+
+  async chamar(action, x) {
+    await new Promise(r => setTimeout(r, 150));     // simula a rede
+    if (!this.db) this.db = this.criarDados();
+    const db = this.db;
+    switch (action) {
+      case 'hub.inicio':
+        return { utilizador: { email: 'admin@exemplo.pt', nome: 'Pedro (demo)', papel: 'admin' },
+                 modulos: ['admin', 'lar'], catalogo: [{ id: 'lar', nome: 'Lar & Reembolsos' }] };
+      case 'auth.sair': return { saiu: true };
+      case 'dados.ler': return this.copia(db[x.modulo]);
+      case 'dados.guardar': {
+        const lista = db[x.modulo][x.tabela];
+        const reg = { ...x.registo };
+        this.NUMERICAS.forEach(c => {
+          if (reg[c] !== undefined && reg[c] !== '') {
+            const n = Number(String(reg[c]).replace(',', '.'));
+            if (isNaN(n)) throw new Error(`Valor inválido em "${c}"`);
+            reg[c] = n;
+          }
+        });
+        const i = reg.ID ? lista.findIndex(o => o.ID === reg.ID) : -1;
+        if (i >= 0) lista[i] = { ...lista[i], ...reg };
+        else lista.push({ ...reg, ID: x.tabela.slice(0, 3) + '-' + Date.now().toString(36).toUpperCase() });
+        return this.copia(db[x.modulo]);
+      }
+      case 'dados.arquivar':
+      case 'dados.apagar': {
+        ((this.REFS[x.modulo] || {})[x.tabela] || []).forEach(ref => {
+          const n = db[x.modulo][ref.tabela].filter(o => String(o[ref.campo]) === String(x.id)).length;
+          if (n) throw new Error(`Não é possível: há ${n} registo(s) em "${ref.rotulo}" associados a este. Muda-os primeiro.`);
+        });
+        db[x.modulo][x.tabela] = db[x.modulo][x.tabela].filter(o => o.ID !== x.id);
+        return this.copia(db[x.modulo]);
+      }
+      case 'modulo.acao':
+        throw new Error('Esta ação não está disponível no modo demonstração.');
+      default:
+        throw new Error('Ação não disponível na demonstração: ' + action);
+    }
+  }
+};
+
+/* ================================================================
    ARRANQUE
    ================================================================ */
 document.addEventListener('keydown', e => { if (e.key === 'Escape') { HUB.fecharModal(); HUB.fecharMenu(); } });
 
 window.addEventListener('load', async () => {
+  if (DEMO) {
+    $('faixa-demo').classList.remove('hidden');
+    HUB.token = 'demo';
+    HUB.entrar(await HUB.api('hub.inicio'));
+    return;
+  }
   const email = localStorage.getItem('hub_email');
   if (email) $('email-input').value = email;
   if (!HUB.token) return;
