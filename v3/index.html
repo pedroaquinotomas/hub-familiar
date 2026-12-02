@@ -2387,7 +2387,12 @@ window.addEventListener('load', async () => {
     HUB.entrar(guardado, true);
     try { const r = await HUB.api('hub.arranque'); HUB.aplicarInicio(r.inicio); HUB.renderMenu(); HUB.aplicarAlertas(r.alertas); } catch (e) { /* a sessão expirada já trata de sair */ }
   } else {
-    try { const r = await HUB.api('hub.arranque'); HUB.alertas = r.alertas; HUB.entrar(r.inicio, true); HUB.aplicarAlertas(r.alertas); } catch (e) { HUB.sair(true); }
+    try { const r = await HUB.api('hub.arranque'); HUB.alertas = r.alertas; HUB.entrar(r.inicio, true); HUB.aplicarAlertas(r.alertas); }
+    catch (e) {
+      // servidor ainda na versão anterior: arranque à moda antiga
+      if (!HUB.token) return;
+      try { HUB.entrar(await HUB.api('hub.inicio')); } catch (e2) { HUB.sair(true); }
+    }
   }
 });
 
