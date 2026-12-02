@@ -46,8 +46,8 @@
         <button id="btn-enviar" type="submit" class="w-full bg-blue-600 hover:bg-blue-700 text-white font-semibold py-2.5 rounded-xl text-sm">Enviar código por email</button>
       </form>
       <form id="passo-codigo" onsubmit="HUB.validarCodigo(event)" class="hidden space-y-3">
-        <div class="p-2.5 bg-blue-50 border border-blue-200 rounded-lg text-xs text-blue-800 text-center">Enviámos um código de 6 dígitos para <strong id="enviado-para"></strong>.</div>
-        <input id="otp-input" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required placeholder="000000" class="w-full text-center tracking-widest text-xl font-mono border border-slate-300 rounded-xl p-3 focus:outline-none focus:border-blue-600">
+        <div class="p-2.5 bg-blue-50 border border-blue-200 rounded-lg text-xs text-blue-800 text-center">Se <strong id="enviado-para"></strong> tiver acesso, recebe em instantes um código de 8 letras e números (ex.: K7PM-Q3XD). Vê também o spam.</div>
+        <input id="otp-input" type="text" autocapitalize="characters" autocomplete="one-time-code" spellcheck="false" maxlength="12" required placeholder="XXXX-XXXX" class="w-full text-center tracking-widest text-xl font-mono uppercase border border-slate-300 rounded-xl p-3 focus:outline-none focus:border-blue-600">
         <div id="otp-erro" class="hidden text-xs text-red-600 text-center font-medium"></div>
         <button id="btn-validar" type="submit" class="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-semibold py-2.5 rounded-xl text-sm">Validar e entrar</button>
         <button type="button" onclick="HUB.voltarEmail()" class="w-full text-xs text-slate-500 hover:underline">Alterar email ou reenviar código</button>
@@ -140,7 +140,7 @@
  * ============================================================
  */
 var HUB_SCHEMA = {
-  versao: 'v3.0',
+  versao: 'v3.1',
 
   grupos: ['', 'Família', 'Cuidados & Saúde', 'Casa & Bens', 'Finanças', 'Sistema'],
 
@@ -675,8 +675,17 @@ var Motor = (function () {
     if (isNaN(n)) return NaN;
     return n;
   }
+  // Fonte de aleatoriedade: o servidor injeta uma segura (Utilities.getUuid); no browser usa crypto.
+  var ALEATORIO = function () {
+    if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
+      var a = new Uint32Array(2); crypto.getRandomValues(a); return a[0].toString(36) + a[1].toString(36);
+    }
+    return Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2);
+  };
   function gerarId(prefixo) {
-    return (prefixo || 'REG') + '-' + Date.now().toString(36).toUpperCase() + Math.floor(Math.random() * 46656).toString(36).toUpperCase();
+    var r = String(ALEATORIO()).replace(/[^a-z0-9]/gi, '').toUpperCase();
+    while (r.length < 10) r += Math.random().toString(36).slice(2).toUpperCase();
+    return (prefixo || 'REG') + '-' + Date.now().toString(36).toUpperCase() + r.slice(0, 10);
   }
   function opcaoValores(c) { return (c.opcoes || []).map(function (o) { return typeof o === 'object' ? o.v : o; }); }
   function visivelSe(c, reg) {
@@ -834,6 +843,10 @@ var Motor = (function () {
       .map(function (r) {
         var o = {}; for (var k in r) o[k] = r[k];
         o._nivel = nivelDe(ctx, t, r);
+        if (t === 'PERFIS' && !ctx.global && o.Tipo === 'Utilizador' && o._nivel === 'ver' && !acesso(ctx).perfis[r.ID]) {
+          // outros utilizadores: só o nome (email, telefone, NIF e notas são privados)
+          o = { ID: r.ID, DonoID: r.DonoID, Tipo: r.Tipo, Nome: r.Nome, Arquivado: r.Arquivado, _nivel: 'ver', _reduzido: true };
+        }
         return o;
       });
   }
@@ -936,8 +949,15 @@ var Motor = (function () {
         if (atual.Arquivado === 'Sim' && ctx.user.papel !== 'admin') erro('Este registo está arquivado.');
         dono = atual.DonoID;
         if (entrada.DonoID && entrada.DonoID !== atual.DonoID && !tt.pai) {
+          if (!ctx.global && n !== 'dono') erro('Só o dono pode passar este registo para outro perfil.');
           if (!ctx.global && !podeEditar(acesso(ctx).perfis[entrada.DonoID])) erro('Não podes passar este registo para esse perfil.');
           dono = entrada.DonoID;
+        }
+        if (tt.pai && String(novo[tt.pai.campo] || '') !== String(atual[tt.pai.campo] || '')) {
+          var novoPai = porId(ctx, tt.pai.tabela, novo[tt.pai.campo]);
+          if (!novoPai) erro('Falta escolher: ' + campo(tt, tt.pai.campo).l + '.');
+          if (!ctx.global && !podeEditar(nivelDe(ctx, tt.pai.tabela, novoPai))) erro('Não tens permissão para mudar este registo de sítio.');
+          dono = novoPai.DonoID;
         }
       } else if (tt.pai) {
         var paiRow = porId(ctx, tt.pai.tabela, novo[tt.pai.campo]);
@@ -970,6 +990,13 @@ var Motor = (function () {
         var alvo = String(novo[c]).toLowerCase();
         if (alvo && ctx.ler(t).some(function (r) { return r.ID !== (atual && atual.ID) && String(r[c]).toLowerCase() === alvo; }))
           erro('Já existe um registo com ' + campo(tt, c).l + ' = ' + novo[c] + '.');
+      });
+      // referências: só se pode apontar para registos que se vê; ficheiros só os enviados pelo próprio
+      tt.campos.forEach(function (c) {
+        var v = novo[c.n], antes = atual ? atual[c.n] : '';
+        if (v === '' || v == null || String(v) === String(antes == null ? '' : antes) || ctx.global) return;
+        if (c.t === 'ref' && !nivelDe(ctx, c.tabela, porId(ctx, c.tabela, v))) erro('Valor inválido em "' + c.l + '".');
+        if (c.t === 'ficheiro' && ctx.validarFicheiro && !ctx.validarFicheiro(String(v).split('|')[0])) erro('Ficheiro inválido em "' + c.l + '". Envia-o de novo.');
       });
       novo.ID = atual ? atual.ID : (entrada.ID || gerarId(tt.prefixo));
       novo.DonoID = t === 'PERFIS' && !atual && novo.Tipo === 'Utilizador' ? novo.ID : dono;
@@ -1217,6 +1244,7 @@ var Motor = (function () {
     switch (req.action) {
       case 'hub.inicio': return inicio(ctx);
       case 'hub.alertas': return alertas(ctx, -30, 7);
+      case 'hub.arranque': return { inicio: inicio(ctx), alertas: alertas(ctx, -30, 7) };
       case 'hub.calendario': return alertas(ctx, -60, 400);
       case 'dados.ler': return dadosModulo(ctx, req.modulo);
       case 'dados.guardar': { var id = guardar(ctx, req.modulo, req.tabela, req.registo || {}); var d = dadosModulo(ctx, req.modulo); d._id = id; return d; }
@@ -1241,6 +1269,7 @@ var Motor = (function () {
     guardar: guardar, escrever: escrever, alertas: alertas, razao: razao, resultados: resultados,
     rotuloDe: rotuloDe, porId: porId, tabelasDoModulo: tabelasDoModulo, moduloPermitido: moduloPermitido,
     registarAcao: function (chave, def) { ACOES[chave] = def; },
+    definirAleatorio: function (fn) { ALEATORIO = fn; },
     util: { r2: r2, addMeses: addMeses, difMeses: difMeses, diasEntre: diasEntre, isoData: isoData, mesDe: mesDe, ultimoDia: ultimoDia, mediana: mediana, ativo: ativo, visivelSe: visivelSe, passaFiltro: passaFiltro }
   };
 })();
@@ -1289,6 +1318,16 @@ const UI = {
   dica: html => `<div class="bg-blue-50 border border-blue-200 p-4 rounded-xl text-sm text-blue-900">${html}</div>`
 };
 
+/* ======================= cópia local (abre logo, atualiza por trás) ======================= */
+const LOCAL = {
+  pref: 'hubc|',
+  chave(nome) { return this.pref + (localStorage.getItem('hub_email') || '').toLowerCase() + '|' + (HUB.global ? 'g' : 'n') + '|' + nome; },
+  ler(nome) { if (DEMO_ATIVO) return null; try { const t = localStorage.getItem(this.chave(nome)); return t ? JSON.parse(t) : null; } catch (e) { return null; } },
+  guardar(nome, v) { if (DEMO_ATIVO) return; try { localStorage.setItem(this.chave(nome), JSON.stringify(v)); } catch (e) { this.limpar(); } },
+  esquecer(nome) { try { localStorage.removeItem(this.chave(nome)); } catch (e) { /* ignora */ } },
+  limpar() { try { Object.keys(localStorage).filter(k => k.startsWith(this.pref)).forEach(k => localStorage.removeItem(k)); } catch (e) { /* ignora */ } }
+};
+
 /* ======================= núcleo ======================= */
 const HUB = {
   user: null, permitidos: [], perfis: [], utilizadores: [], global: false,
@@ -1314,6 +1353,8 @@ const HUB = {
       if (json.error === 'AUTH_REQUIRED' || json.error === 'AUTH_EXPIRED') { this.sair(true); throw new Error('A sessão expirou. Entra de novo.'); }
       throw new Error(json.error || 'Erro de comunicação');
     }
+    if (/^dados\./.test(action) && extra.modulo && json.data && !json.data.resultado) LOCAL.guardar('mod|' + extra.modulo, json.data);
+    if (action === 'modulo.acao' && extra.modulo && json.data?.dados) LOCAL.guardar('mod|' + extra.modulo, json.data.dados);
     return json.data;
   },
   async comLoader(fn) {
@@ -1328,6 +1369,7 @@ const HUB = {
     btn.disabled = true; btn.textContent = 'A enviar código...'; err.classList.add('hidden');
     try {
       await this.api('auth.enviarCodigo', { email });
+      if (localStorage.getItem('hub_email') !== email) LOCAL.limpar();
       localStorage.setItem('hub_email', email);
       $('enviado-para').textContent = email;
       $('passo-email').classList.add('hidden'); $('passo-codigo').classList.remove('hidden'); $('otp-input').focus();
@@ -1347,10 +1389,11 @@ const HUB = {
   },
   voltarEmail() { $('passo-codigo').classList.add('hidden'); $('passo-email').classList.remove('hidden'); $('otp-erro').classList.add('hidden'); },
   aplicarInicio(ini) {
+    LOCAL.guardar('inicio', ini);
     this.user = ini.utilizador; this.permitidos = ini.modulos || []; this.perfis = ini.perfis || []; this.utilizadores = ini.utilizadores || [];
     if (ini.versao && ini.versao !== CONFIG.VERSAO) toast(`O servidor está na ${ini.versao} e a página na ${CONFIG.VERSAO}. Atualiza a página.`, 'erro');
   },
-  entrar(ini) {
+  entrar(ini, semAvisos) {
     this.aplicarInicio(ini);
     ['arranque', 'login'].forEach(i => $(i).classList.add('hidden'));
     $('app').classList.remove('hidden');
@@ -1360,22 +1403,40 @@ const HUB = {
     this.pintarModo();
     window.onhashchange = () => this.render();
     this.render();
-    this.carregarAlertas();
+    if (!semAvisos) this.carregarAlertas();
+    this.preCarregar();
+  },
+  /** Vai buscando os outros módulos em segundo plano, para a navegação ser instantânea. */
+  async preCarregar() {
+    if (DEMO_ATIVO || this._preCarregando) return;
+    this._preCarregando = true;
+    const fila = this.visiveis().map(m => m.id).filter(id => !['inicio', 'calendario'].includes(id));
+    const trabalhador = async () => {
+      while (fila.length && this.user) {
+        const id = fila.shift();
+        if (this.db[id] && !LOCAL.ler('mod|' + id)) continue;
+        try { await this.revalidar(id); } catch (e) { /* tenta quando abrir */ }
+      }
+    };
+    await Promise.all([trabalhador(), trabalhador(), trabalhador()]);
+    this._preCarregando = false;
   },
   sair(silencioso) {
     if (DEMO_ATIVO) { location.href = location.pathname; return; }
     if (this.token && !silencioso) this.api('auth.sair').catch(() => {});
-    localStorage.removeItem('hub_token');
+    localStorage.removeItem('hub_token'); LOCAL.limpar();
     this.token = ''; this.db = {}; this.user = null; this.global = false;
     $('arranque').classList.add('hidden'); $('app').classList.add('hidden'); $('login').classList.remove('hidden');
     $('otp-input').value = ''; this.voltarEmail();
   },
   async mudarModo(global) {
     if (global === this.global) return;
-    this.global = global; this.db = {}; this.alertas = [];
+    this.global = global; this.db = {}; this.alertas = LOCAL.ler('alertas') || [];
     this.pintarModo();
-    await this.comLoader(async () => { this.aplicarInicio(await this.api('hub.inicio')); });
-    this.render(); this.carregarAlertas();
+    const ini = LOCAL.ler('inicio');
+    if (ini) { this.aplicarInicio(ini); this.render(); this.api('hub.inicio').then(i => { this.aplicarInicio(i); this.renderMenu(); }).catch(() => {}); }
+    else { await this.comLoader(async () => { this.aplicarInicio(await this.api('hub.inicio')); }); this.render(); }
+    this.carregarAlertas(); this._preCarregando = false; this.preCarregar();
   },
   pintarModo() {
     $('faixa-global').classList.toggle('hidden', !this.global);
@@ -1384,7 +1445,14 @@ const HUB = {
     $('modo-global').className = 'py-1.5 rounded-lg ' + (this.global ? 'bg-violet-600 text-white shadow' : 'text-slate-500');
   },
   async carregarAlertas() {
-    try { this.alertas = await this.api('hub.alertas'); this.renderMenu(); if (this.atual?.mod.id === 'inicio') this.refrescar(); } catch (e) { /* silencioso */ }
+    const antes = LOCAL.ler('alertas');
+    if (antes && !this.alertas.length) { this.alertas = antes; this.renderMenu(); }
+    try { this.aplicarAlertas(await this.api('hub.alertas')); } catch (e) { /* silencioso */ }
+  },
+  aplicarAlertas(lista) {
+    const mudou = JSON.stringify(lista) !== JSON.stringify(this.alertas);
+    this.alertas = lista; LOCAL.guardar('alertas', lista);
+    if (mudou) { this.renderMenu(); if (this.atual?.mod.id === 'inicio' && !this.modalAberto()) this.refrescar(); }
   },
 
   /* ---------- rotas: #/modulo/vista/id ---------- */
@@ -1394,9 +1462,21 @@ const HUB = {
     if (location.hash === h) this.render(); else location.hash = h;
   },
   async carregar(id, forcar) {
-    if (!this.db[id] || forcar) this.db[id] = await this.api('dados.ler', { modulo: id });
+    if (this.db[id] && !forcar) return this.db[id];
+    const guardado = !forcar && LOCAL.ler('mod|' + id);
+    if (guardado) { this.db[id] = guardado; this.revalidar(id).catch(() => {}); return guardado; }
+    this.db[id] = await this.api('dados.ler', { modulo: id });
     return this.db[id];
   },
+  /** Pede os dados frescos; se mudaram e o módulo está aberto, redesenha. */
+  async revalidar(id) {
+    const antes = this.db[id];
+    const novo = await this.api('dados.ler', { modulo: id });
+    if (this.db[id] !== antes) return;   // entretanto houve uma gravação: não sobrepor
+    this.db[id] = novo;
+    if (antes && JSON.stringify(antes) !== JSON.stringify(novo) && this.atual?.mod.id === id && !this.modalAberto()) this.refrescar();
+  },
+  modalAberto() { return !$('modal').classList.contains('hidden'); },
   async render() {
     const seq = ++this._seq, r = this.lerRota();
     const mod = this.visiveis().find(m => m.id === r.modulo) || this.modulo('inicio');
@@ -1433,7 +1513,7 @@ const HUB = {
     try { v.render(el, this.ctxVista()); }
     catch (e) { console.error(e); el.innerHTML = `<div class="p-4 bg-red-50 border border-red-200 rounded-xl text-sm text-red-800">${esc(e.message)}</div>`; }
   },
-  async recarregar() { this.db = {}; await this.render(); this.carregarAlertas(); toast('Dados atualizados'); },
+  async recarregar() { this.db = {}; SCHEMA.modulos.forEach(m => LOCAL.esquecer('mod|' + m.id)); await this.render(); this.carregarAlertas(); toast('Dados atualizados'); },
 
   /* ---------- menu ---------- */
   contagem(modId, vistaId) {
@@ -1610,7 +1690,10 @@ const HUB = {
       this.carregarAlertas();
     } catch (x) { toast(x.message, 'erro'); btn.disabled = false; btn.textContent = 'Guardar'; }
   },
-  invalidarOutros(mod) { Object.keys(this.db).forEach(k => { if (k !== mod) delete this.db[k]; }); },
+  invalidarOutros(mod) {
+    // os outros módulos continuam a abrir logo (cópia local), mas são revistos ao abrir
+    Object.keys(this.db).forEach(k => { if (k !== mod) delete this.db[k]; });
+  },
   async arquivar(mod, tabela, id) {
     if (!confirm('Arquivar este registo?\nDeixa de aparecer, mas fica guardado na folha.')) return;
     await this.comLoader(async () => { this.db[mod] = await this.api('dados.arquivar', { modulo: mod, tabela, id }); this.invalidarOutros(mod); toast('Arquivado'); this.refrescar(); this.carregarAlertas(); });
@@ -2297,7 +2380,15 @@ window.addEventListener('load', async () => {
   if (email) $('email-input').value = email;
   if (!HUB.token) return;
   $('login').classList.add('hidden'); $('arranque').classList.remove('hidden');
-  try { HUB.entrar(await HUB.api('hub.inicio')); } catch (e) { HUB.sair(true); }
+  const guardado = LOCAL.ler('inicio');
+  if (guardado) {
+    // abre já com a última cópia; confirma a sessão e atualiza por trás
+    HUB.alertas = LOCAL.ler('alertas') || [];
+    HUB.entrar(guardado, true);
+    try { const r = await HUB.api('hub.arranque'); HUB.aplicarInicio(r.inicio); HUB.renderMenu(); HUB.aplicarAlertas(r.alertas); } catch (e) { /* a sessão expirada já trata de sair */ }
+  } else {
+    try { const r = await HUB.api('hub.arranque'); HUB.alertas = r.alertas; HUB.entrar(r.inicio, true); HUB.aplicarAlertas(r.alertas); } catch (e) { HUB.sair(true); }
+  }
 });
 
 </script>
