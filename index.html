@@ -23,7 +23,8 @@
       #area-impressao { position: absolute; left: 0; top: 0; width: 100%; box-shadow: none !important; border: none !important; }
       .nao-imprimir { display: none !important; }
     }
-  </style>
+    @media print { .no-print { display: none !important; } }
+</style>
 </head>
 <body class="text-slate-800">
 
@@ -121,6 +122,7 @@
 
   <div id="loader" class="hidden fixed top-3 right-3 z-[60] bg-slate-900 text-white text-xs px-3 py-2 rounded-full shadow nao-imprimir">A sincronizar…</div>
   <div id="toast" class="hidden"></div>
+  <div id="versao-app" class="no-print" style="position:fixed;bottom:6px;right:8px;z-index:30;font-size:10px;color:#94a3b8;background:rgba(255,255,255,.75);padding:1px 6px;border-radius:4px;pointer-events:none;user-select:none"></div>
 
 <script>
 /**
@@ -1390,8 +1392,14 @@ const HUB = {
   voltarEmail() { $('passo-codigo').classList.add('hidden'); $('passo-email').classList.remove('hidden'); $('otp-erro').classList.add('hidden'); },
   aplicarInicio(ini) {
     LOCAL.guardar('inicio', ini);
+    this.mostrarVersao(ini.versao);
     this.user = ini.utilizador; this.permitidos = ini.modulos || []; this.perfis = ini.perfis || []; this.utilizadores = ini.utilizadores || [];
     if (ini.versao && ini.versao !== CONFIG.VERSAO) toast(`O servidor está na ${ini.versao} e a página na ${CONFIG.VERSAO}. Atualiza a página.`, 'erro');
+  },
+  mostrarVersao(servidor) {
+    const el = $('versao-app'); if (!el) return;
+    el.textContent = DEMO_ATIVO ? `${CONFIG.VERSAO} · demonstração` : (!servidor || servidor === CONFIG.VERSAO ? CONFIG.VERSAO : `página ${CONFIG.VERSAO} · servidor ${servidor}`);
+    el.title = 'Versão do Hub Familiar';
   },
   entrar(ini, semAvisos) {
     this.aplicarInicio(ini);
@@ -2375,6 +2383,7 @@ const DEMO = {
    ================================================================ */
 document.addEventListener('keydown', e => { if (e.key === 'Escape') { HUB.fecharModal(); HUB.fecharMenu(); } });
 window.addEventListener('load', async () => {
+  HUB.mostrarVersao();
   if (DEMO_ATIVO) { try { DEMO.iniciar(); } catch (e) { console.error(e); alert('Erro na demonstração: ' + e.message); } return; }
   const email = localStorage.getItem('hub_email');
   if (email) $('email-input').value = email;
