@@ -142,7 +142,7 @@
  * ============================================================
  */
 var HUB_SCHEMA = {
-  versao: 'v3.1',
+  versao: 'v3.2',
 
   grupos: ['', 'Família', 'Cuidados & Saúde', 'Casa & Bens', 'Finanças', 'Sistema'],
 
@@ -1242,6 +1242,37 @@ var Motor = (function () {
     };
   }
 
+  /* ======================= calendário (.ics) =======================
+     Feed de subscrição para o Calendário da Apple (ou outro). Só os prazos com data.
+     Alarmes: 7 dias antes às 9h e no próprio dia às 9h. */
+  function hashTxt(s) { var h = 5381; s = String(s); for (var i = 0; i < s.length; i++) h = ((h * 33) ^ s.charCodeAt(i)) >>> 0; return h.toString(36); }
+  function icsTxt(s) { return String(s == null ? '' : s).replace(/\\/g, '\\\\').replace(/;/g, '\;').replace(/,/g, '\\,').replace(/\r?\n/g, '\\n'); }
+  function icsDobrar(l) { var o = [], i = 0; while (l.length - i > 70) { o.push((i ? ' ' : '') + l.slice(i, i + 70)); i += 70; } o.push((i ? ' ' : '') + l.slice(i)); return o.join('\r\n'); }
+  function diaSeguinte(iso) { var p = iso.split('-'), d = new Date(Date.UTC(+p[0], +p[1] - 1, +p[2] + 1)); return d.getUTCFullYear() + '-' + pad(d.getUTCMonth() + 1) + '-' + pad(d.getUTCDate()); }
+  function ics(ctx, opc) {
+    opc = opc || {};
+    var lista = opc.desativado ? [] : alertas(ctx, -60, 400).filter(function (a) { return a.data; });
+    var agora = isoHora(ctx.agora).replace(/[-: ]/g, '').slice(0, 13) + '00Z';
+    var L = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Hub Familiar//PT', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH',
+      'X-WR-CALNAME:' + icsTxt(opc.nome || 'Hub Familiar'), 'X-WR-TIMEZONE:Europe/Lisbon',
+      'REFRESH-INTERVAL;VALUE=DURATION:PT1H', 'X-PUBLISHED-TTL:PT1H'];
+    var vistos = {};
+    lista.forEach(function (a) {
+      var uid = (a.tabela || a.modulo) + '-' + (a.id || hashTxt(a.titulo)) + '-' + a.data + '-' + hashTxt(a.titulo);
+      if (vistos[uid]) return; vistos[uid] = 1;
+      var d = a.data.replace(/-/g, ''), fim = diaSeguinte(a.data).replace(/-/g, '');
+      var m = modulo(a.modulo) || {};
+      var desc = [a.detalhe, m.nome ? 'Módulo: ' + m.nome : '', opc.url ? opc.url + '#/' + a.modulo + (a.vista ? '/' + a.vista : '') : ''].filter(Boolean).join('\n');
+      L.push('BEGIN:VEVENT', 'UID:' + uid + '@hub-familiar', 'DTSTAMP:' + agora, 'DTSTART;VALUE=DATE:' + d, 'DTEND;VALUE=DATE:' + fim,
+        'SUMMARY:' + icsTxt((m.icone ? m.icone + ' ' : '') + a.titulo), 'DESCRIPTION:' + icsTxt(desc), 'TRANSP:TRANSPARENT');
+      if (opc.url) L.push('URL:' + opc.url + '#/' + a.modulo + (a.vista ? '/' + a.vista : ''));
+      L.push('BEGIN:VALARM', 'ACTION:DISPLAY', 'DESCRIPTION:' + icsTxt(a.titulo), 'TRIGGER:-P6DT15H', 'END:VALARM',
+        'BEGIN:VALARM', 'ACTION:DISPLAY', 'DESCRIPTION:' + icsTxt(a.titulo), 'TRIGGER:PT9H', 'END:VALARM', 'END:VEVENT');
+    });
+    L.push('END:VCALENDAR');
+    return L.map(icsDobrar).join('\r\n') + '\r\n';
+  }
+
   function rotear(ctx, req) {
     switch (req.action) {
       case 'hub.inicio': return inicio(ctx);
@@ -1268,7 +1299,7 @@ var Motor = (function () {
   return {
     schema: S, colunas: colunas, tab: tab, campo: campo, normalizar: normalizar, gerarId: gerarId,
     criarContexto: criarContexto, rotear: rotear, acesso: acesso, nivelDe: nivelDe, visiveis: visiveis,
-    guardar: guardar, escrever: escrever, alertas: alertas, razao: razao, resultados: resultados,
+    guardar: guardar, escrever: escrever, alertas: alertas, ics: ics, razao: razao, resultados: resultados,
     rotuloDe: rotuloDe, porId: porId, tabelasDoModulo: tabelasDoModulo, moduloPermitido: moduloPermitido,
     registarAcao: function (chave, def) { ACOES[chave] = def; },
     definirAleatorio: function (fn) { ALEATORIO = fn; },
@@ -1866,15 +1897,39 @@ VISTAS.inicio = {
 /* ---------- Calendário ---------- */
 VISTAS.calendario = {
   dados: [],
-  async preparar() { this.dados = await HUB.api('hub.calendario'); },
+  async preparar() {
+    const [d, l] = await Promise.all([HUB.api('hub.calendario'), DEMO_ATIVO ? null : HUB.api('calendario.link').catch(() => null)]);
+    this.dados = d; this.link = l?.token || '';
+  },
   render(el) {
     const grupos = {};
     this.dados.filter(a => a.data).forEach(a => { (grupos[a.data.slice(0, 7)] = grupos[a.data.slice(0, 7)] || []).push(a); });
     const semData = this.dados.filter(a => !a.data);
     el.innerHTML = `<div class="space-y-6">
       ${UI.dica('Todos os prazos dos teus módulos: renovações, inspeções, IUC, IMI, validades, garantias, fidelizações e consultas. Os avisos por email chegam 7 dias antes e no próprio dia.')}
+      ${this.cartaoApple()}
       ${semData.length ? UI.painel('Pendentes (sem data)', 'red', semData.map(a => this.linha(a)).join('')) : ''}
       ${Object.keys(grupos).sort().map(m => `<div><h3 class="font-bold text-slate-800 mb-2 capitalize">${fmtMes(m)}</h3><div class="space-y-1.5">${grupos[m].map(a => this.linha(a)).join('')}</div></div>`).join('') || UI.vazio('Sem prazos registados. Acrescenta seguros, inspeções, documentos… e aparecem aqui.')}</div>`;
+  },
+  link: '',
+  cartaoApple() {
+    const http = this.link ? CONFIG.API_URL + '?cal=' + this.link : '';
+    const webcal = http.replace(/^https:/, 'webcal:');
+    return `<div class="bg-white border border-slate-200 rounded-xl p-4 shadow-sm text-sm space-y-3">
+      <div class="flex items-center gap-2 font-bold text-slate-800">📅 Ver estes prazos no Calendário da Apple</div>
+      <p class="text-slate-600 text-xs">Os prazos com data aparecem num calendário "Hub Familiar" no iPhone e no Mac, com lembrete 7 dias antes e no próprio dia às 9h. Atualiza sozinho; as alterações fazem-se aqui no Hub.</p>
+      ${DEMO_ATIVO ? '<p class="text-xs text-slate-400">Na demonstração não há link.</p>' : !this.link
+        ? `<button onclick="VISTAS.calendario.obterLink(false)" class="bg-slate-900 hover:bg-black text-white text-xs font-medium px-4 py-2 rounded-lg">Criar o meu link</button>`
+        : `<div class="flex flex-wrap gap-2">
+            <a href="${esc(webcal)}" class="bg-slate-900 hover:bg-black text-white text-xs font-medium px-4 py-2 rounded-lg">Abrir no Calendário</a>
+            <button onclick="copiar('link-cal')" class="bg-white border border-slate-300 hover:bg-slate-50 text-xs font-medium px-4 py-2 rounded-lg">Copiar link</button>
+            <button onclick="VISTAS.calendario.obterLink(true)" class="text-xs text-red-600 hover:underline px-2">Gerar novo link (desliga o antigo)</button></div>
+          <textarea id="link-cal" readonly rows="2" class="w-full text-[11px] font-mono border border-slate-200 rounded-lg p-2 text-slate-500">${esc(webcal)}</textarea>
+          <p class="text-[11px] text-amber-700">Este link é só teu: quem o tiver vê os títulos dos teus prazos. Não o partilhes. Se o perderes ou partilhares por engano, gera um novo.</p>`}</div>`;
+  },
+  async obterLink(novo) {
+    if (novo && !confirm('Gerar um novo link?\nO calendário ligado ao link antigo deixa de atualizar e terás de o subscrever de novo.')) return;
+    await HUB.comLoader(async () => { this.link = (await HUB.api(novo ? 'calendario.novoLink' : 'calendario.link', { criar: true })).token; HUB.refrescar(); });
   },
   linha(a) {
     const m = HUB.modulo(a.modulo) || {};
