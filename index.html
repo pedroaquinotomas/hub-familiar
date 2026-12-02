@@ -1218,6 +1218,18 @@ var Motor = (function () {
           detalhe: 'Saldo de ' + ant.mes + ', passa para este mês', modulo: 'arrendamentos', vista: 'contratos', tabela: 'ARR_CONTRATOS', id: c.ID });
       });
     }
+    // de quem é cada prazo e que acesso tenho: os de outros perfis ficam identificados
+    var P = ctx.user.perfilID;
+    out.forEach(function (a) {
+      var row = a.tabela && a.id ? porId(ctx, a.tabela, a.id) : null;
+      if (!row) { a.acesso = 'dono'; return; }
+      a.acesso = nivelDe(ctx, a.tabela, row) || 'ver';
+      if (row.DonoID && row.DonoID !== P) {
+        var perfil = porId(ctx, 'PERFIS', row.DonoID);
+        a.de = perfil ? perfil.Nome : '';
+        a.deTipo = perfil ? perfil.Tipo : '';
+      }
+    });
     out.sort(function (a, b) {
       if (!a.data && b.data) return -1; if (a.data && !b.data) return 1;
       return a.data < b.data ? -1 : (a.data > b.data ? 1 : 0);
@@ -1251,7 +1263,8 @@ var Motor = (function () {
   function diaSeguinte(iso) { var p = iso.split('-'), d = new Date(Date.UTC(+p[0], +p[1] - 1, +p[2] + 1)); return d.getUTCFullYear() + '-' + pad(d.getUTCMonth() + 1) + '-' + pad(d.getUTCDate()); }
   function ics(ctx, opc) {
     opc = opc || {};
-    var lista = opc.desativado ? [] : alertas(ctx, -60, 400).filter(function (a) { return a.data; });
+    // só o que a pessoa gere (é dona ou pode editar); o que só pode ver fica fora do calendário
+    var lista = opc.desativado ? [] : alertas(ctx, -60, 400).filter(function (a) { return a.data && podeEditar(a.acesso); });
     var agora = isoHora(ctx.agora).replace(/[-: ]/g, '').slice(0, 13) + '00Z';
     var L = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Hub Familiar//PT', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH',
       'X-WR-CALNAME:' + icsTxt(opc.nome || 'Hub Familiar'), 'X-WR-TIMEZONE:Europe/Lisbon',
@@ -1262,9 +1275,9 @@ var Motor = (function () {
       if (vistos[uid]) return; vistos[uid] = 1;
       var d = a.data.replace(/-/g, ''), fim = diaSeguinte(a.data).replace(/-/g, '');
       var m = modulo(a.modulo) || {};
-      var desc = [a.detalhe, m.nome ? 'Módulo: ' + m.nome : '', opc.url ? opc.url + '#/' + a.modulo + (a.vista ? '/' + a.vista : '') : ''].filter(Boolean).join('\n');
+      var desc = [a.de ? 'De: ' + a.de + (a.deTipo ? ' (' + a.deTipo.toLowerCase() + ')' : '') + (a.acesso === 'editar' ? ' — partilhado contigo' : '') : '', a.detalhe, m.nome ? 'Módulo: ' + m.nome : '', opc.url ? opc.url + '#/' + a.modulo + (a.vista ? '/' + a.vista : '') : ''].filter(Boolean).join('\n');
       L.push('BEGIN:VEVENT', 'UID:' + uid + '@hub-familiar', 'DTSTAMP:' + agora, 'DTSTART;VALUE=DATE:' + d, 'DTEND;VALUE=DATE:' + fim,
-        'SUMMARY:' + icsTxt((m.icone ? m.icone + ' ' : '') + a.titulo), 'DESCRIPTION:' + icsTxt(desc), 'TRANSP:TRANSPARENT');
+        'SUMMARY:' + icsTxt((m.icone ? m.icone + ' ' : '') + (a.de ? '[' + a.de + '] ' : '') + a.titulo), 'DESCRIPTION:' + icsTxt(desc), 'TRANSP:TRANSPARENT');
       if (opc.url) L.push('URL:' + opc.url + '#/' + a.modulo + (a.vista ? '/' + a.vista : ''));
       L.push('BEGIN:VALARM', 'ACTION:DISPLAY', 'DESCRIPTION:' + icsTxt(a.titulo), 'TRIGGER:-P6DT15H', 'END:VALARM',
         'BEGIN:VALARM', 'ACTION:DISPLAY', 'DESCRIPTION:' + icsTxt(a.titulo), 'TRIGGER:PT9H', 'END:VALARM', 'END:VEVENT');
@@ -1348,6 +1361,8 @@ const UI = {
   badge: (txt, cls) => `<span class="inline-block px-2 py-0.5 text-xs rounded-full font-semibold whitespace-nowrap ${cls}">${esc(txt)}</span>`,
   botao: (txt, onclick, cls = 'bg-blue-600 hover:bg-blue-700 text-white') => `<button onclick="${onclick}" class="text-xs font-medium px-3 py-2 rounded-lg whitespace-nowrap ${cls}">${txt}</button>`,
   tabela: (cols, linhas, vazio) => `<div class="bg-white rounded-xl border border-slate-200 overflow-x-auto shadow-sm"><table class="w-full text-left text-sm"><thead class="bg-slate-50 border-b border-slate-200 text-xs uppercase text-slate-500"><tr>${cols.map(c => `<th class="p-3 ${c.dir ? 'text-right' : ''}">${esc(c.l)}</th>`).join('')}</tr></thead><tbody class="divide-y divide-slate-100">${linhas || `<tr><td colspan="${cols.length}" class="p-6 text-center text-slate-400">${esc(vazio || 'Sem registos.')}</td></tr>`}</tbody></table></div>`,
+  /** Etiqueta "de quem é" num prazo de outro perfil (pessoa gerida ou outro utilizador). */
+  de: a => a.de ? `<span class="inline-block mr-1.5 px-1.5 py-0.5 rounded text-[10px] font-semibold align-middle ${a.deTipo === 'Utilizador' ? 'bg-indigo-100 text-indigo-700' : 'bg-teal-100 text-teal-700'}" title="${esc((a.deTipo || '') + (a.acesso === 'ver' ? ' · só ver' : ''))}">${esc(a.de)}</span>` : '',
   dica: html => `<div class="bg-blue-50 border border-blue-200 p-4 rounded-xl text-sm text-blue-900">${html}</div>`
 };
 
@@ -1879,7 +1894,7 @@ VISTAS.inicio = {
         <div class="space-y-2">${al.length ? al.slice(0, 30).map(a => {
           const m = HUB.modulo(a.modulo) || {};
           return `<button onclick="HUB.ir('${a.modulo}','${a.vista || ''}')" class="w-full text-left p-3 rounded-lg border flex items-center gap-3 hover:shadow-sm ${cores[a.nivel] || cores.azul}">
-            <span class="text-lg">${m.icone || '•'}</span><div class="flex-1 min-w-0"><div class="font-semibold text-sm truncate">${esc(a.titulo)}</div>
+            <span class="text-lg">${m.icone || '•'}</span><div class="flex-1 min-w-0"><div class="font-semibold text-sm truncate">${UI.de(a)}${esc(a.titulo)}</div>
             <div class="text-xs opacity-80 truncate">${esc(m.nome || '')}${a.detalhe ? ' · ' + esc(a.detalhe) : ''}${quando(a) ? ' · ' + quando(a) : ''}</div></div><span class="opacity-60">›</span></button>`;
         }).join('') : UI.vazio('Está tudo em dia ✓')}</div></div>
       <div><h3 class="text-xs font-semibold uppercase tracking-wider text-slate-400 mb-3">Módulos</h3>
@@ -1936,7 +1951,7 @@ VISTAS.calendario = {
     const cor = a.dias == null ? 'text-red-700' : a.dias < 0 ? 'text-red-700' : a.dias <= 7 ? 'text-amber-700' : 'text-slate-500';
     return `<button onclick="HUB.ir('${a.modulo}','${a.vista || ''}')" class="w-full text-left bg-white p-3 rounded-lg border border-slate-200 flex items-center gap-3 hover:shadow-sm">
       <span class="w-14 text-center text-xs font-semibold ${cor}">${a.data ? fmtData(a.data).slice(0, 5) : '—'}</span><span>${m.icone || '•'}</span>
-      <div class="flex-1 min-w-0"><div class="text-sm font-medium truncate">${esc(a.titulo)}</div><div class="text-xs text-slate-500 truncate">${esc(m.nome || '')}${a.detalhe ? ' · ' + esc(a.detalhe) : ''}</div></div>
+      <div class="flex-1 min-w-0"><div class="text-sm font-medium truncate">${UI.de(a)}${esc(a.titulo)}</div><div class="text-xs text-slate-500 truncate">${esc(m.nome || '')}${a.detalhe ? ' · ' + esc(a.detalhe) : ''}</div></div>
       <span class="text-xs ${cor} whitespace-nowrap">${a.dias == null ? '' : a.dias === 0 ? 'hoje' : a.dias < 0 ? 'atrasado' : 'em ' + a.dias + ' d'}</span></button>`;
   }
 };
