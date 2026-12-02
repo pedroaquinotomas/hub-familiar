@@ -16,6 +16,8 @@
     .global .menu-ativo { background: #f5f3ff; color: #6d28d9; }
     table.razao td, table.razao th { white-space: nowrap; }
     @media print {
+      * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
+      @page { margin: 12mm; }
       body * { visibility: hidden !important; }
       #area-impressao, #area-impressao * { visibility: visible !important; }
       #area-impressao { position: absolute; left: 0; top: 0; width: 100%; box-shadow: none !important; border: none !important; }
@@ -1910,17 +1912,70 @@ VISTAS['despesas.reembolsos'] = {
   }
 };
 VISTAS['despesas.extrato'] = {
+  periodo: 6,
   render(el, c) {
-    const db = c.db, desp = DESP.t(db, 'DESP_DESPESAS'), pag = DESP.porData(DESP.t(db, 'DESP_PAGAMENTOS'), 'Data');
-    const falta = desp.filter(d => !d.NumFatura);
-    let txt = 'Olá, segue o resumo atualizado dos pagamentos e faturas:\n\n';
-    if (falta.length) { txt += '📌 FATURAS EM FALTA (já transferidas):\n'; falta.forEach(d => { const p = pag.find(x => x.ID === d.PagamentoID); txt += `- ${d.Descricao}: ${fmtEur(d.Valor)}${p ? ` (transferência de ${fmtData(p.Data)}, total ${fmtEur(p.Valor)})` : ''}\n`; }); txt += '\n'; }
-    else txt += '✅ Temos todas as faturas emitidas até ao momento.\n\n';
-    txt += '📋 ÚLTIMOS PAGAMENTOS:\n';
-    pag.slice(0, 5).reverse().forEach(p => { const it = desp.filter(d => d.PagamentoID === p.ID); txt += `- ${fmtData(p.Data)}: ${fmtEur(p.Valor)} → ${it.map(i => `${i.Descricao} (${i.NumFatura || 'FALTA FATURA'})`).join(' + ') || p.Descricao}\n`; });
-    el.innerHTML = DESP.barra(db) + `<div class="bg-white p-5 rounded-xl border border-slate-200 shadow-sm space-y-3"><div class="flex flex-wrap items-center justify-between gap-2"><div><h2 class="font-bold">Mensagem para enviar (WhatsApp / email)</h2><p class="text-xs text-slate-500">O que já foi pago e que faturas faltam, em texto simples.</p></div>
-      <button onclick="copiar('texto-desp')" class="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-medium px-4 py-2 rounded-lg">Copiar texto</button></div>
-      <textarea id="texto-desp" rows="14" class="w-full p-3 text-sm bg-slate-50 border border-slate-300 rounded-lg font-mono">${esc(txt)}</textarea></div>`;
+    const db = c.db, pessoa = DESP.sel(db), nomePessoa = HUB.rot('PERFIS', pessoa);
+    const todasD = DESP.t(db, 'DESP_DESPESAS'), todosP = DESP.porData(DESP.t(db, 'DESP_PAGAMENTOS'), 'Data');
+    const limite = this.periodo ? Motor.util.addMeses(hoje().slice(0, 7), -this.periodo + 1) : '0000-00';
+    const pag = todosP.filter(p => String(p.Data).slice(0, 7) >= limite);
+    const ids = new Set(pag.map(p => p.ID));
+    const desp = todasD.filter(d => ids.has(d.PagamentoID) || (!d.PagamentoID && String(d.DataFatura || '').slice(0, 7) >= limite));
+    const falta = desp.filter(d => !d.NumFatura && d.PagamentoID);
+    const recebidas = desp.filter(d => d.NumFatura);
+    const totPago = r2(pag.reduce((s, p) => s + Number(p.Valor || 0), 0));
+    const totFalta = r2(falta.reduce((s, d) => s + Number(d.Valor || 0), 0));
+    const totRec = r2(recebidas.reduce((s, d) => s + Number(d.Valor || 0), 0));
+    const conta = id => (db.DESP_CONTAS || []).find(x => x.ID === id);
+    const nibCurto = n => n ? '…' + String(n).replace(/\s/g, '').slice(-4) : '';
+    const caixa = (rot, valor, sub, cor) => `<div class="rounded-xl p-4 border-2 ${cor}"><div class="text-xs font-semibold uppercase tracking-wide opacity-80">${rot}</div><div class="text-2xl font-bold mt-1">${valor}</div><div class="text-xs mt-0.5 opacity-80">${sub}</div></div>`;
+    const cartoes = pag.map(p => {
+      const itens = desp.filter(d => d.PagamentoID === p.ID), soma = r2(itens.reduce((s, d) => s + Number(d.Valor || 0), 0));
+      const emFalta = itens.filter(d => !d.NumFatura).length, dif = r2(Number(p.Valor) - soma), ct = conta(p.ContaID);
+      const estado = emFalta ? ['Falta fatura', 'bg-red-100 text-red-800 border-red-300'] : Math.abs(dif) > 0.01 ? ['Diferença ' + fmtEur(dif), 'bg-amber-100 text-amber-800 border-amber-300'] : ['Completo', 'bg-emerald-100 text-emerald-800 border-emerald-300'];
+      return `<div class="border border-slate-200 rounded-xl overflow-hidden" style="break-inside: avoid">
+        <div class="flex flex-wrap items-center gap-3 px-4 py-2.5 bg-slate-50 border-b border-slate-200">
+          <div class="font-bold">${fmtData(p.Data)}</div><div class="text-lg font-bold">${fmtEur(p.Valor)}</div>
+          <div class="text-xs text-slate-500">${esc(ct ? ct.Nome : '')} ${ct ? 'NIB ' + nibCurto(ct.NIB) : ''}</div>
+          <span class="ml-auto text-xs font-bold px-2.5 py-1 rounded-full border ${estado[1]}">${esc(estado[0])}</span></div>
+        <table class="w-full text-sm">${itens.length ? itens.map(d => `<tr class="border-b border-slate-100 last:border-0">
+          <td class="px-4 py-2 w-8 text-lg">${d.NumFatura ? '<span class="text-emerald-600">✔</span>' : '<span class="text-red-600">✘</span>'}</td>
+          <td class="py-2">${esc(d.Descricao)}</td>
+          <td class="py-2 text-xs ${d.NumFatura ? 'font-mono text-slate-600' : 'font-bold text-red-700'}">${d.NumFatura ? esc(d.NumFatura) : 'FATURA EM FALTA'}</td>
+          <td class="px-4 py-2 text-right whitespace-nowrap ${Number(d.Valor) < 0 ? 'text-purple-700' : ''}">${fmtEur(d.Valor)}</td></tr>`).join('')
+          : `<tr><td class="px-4 py-3 text-slate-400 text-sm" colspan="4">Sem faturas associadas a este pagamento.</td></tr>`}</table></div>`;
+    }).join('');
+    // texto simples (continua disponível)
+    let txt = `Olá, segue o resumo dos pagamentos e faturas${this.periodo ? ` dos últimos ${this.periodo} meses` : ''}:\n\n`;
+    if (falta.length) { txt += '📌 FATURAS EM FALTA (já transferidas):\n'; falta.forEach(d => { const p = pag.find(x => x.ID === d.PagamentoID); txt += `- ${d.Descricao}: ${fmtEur(d.Valor)}${p ? ` (transferência de ${fmtData(p.Data)})` : ''}\n`; }); txt += '\n'; }
+    else txt += '✅ Temos todas as faturas emitidas.\n\n';
+    txt += '📋 PAGAMENTOS:\n';
+    pag.slice(0, 8).forEach(p => { const it = desp.filter(d => d.PagamentoID === p.ID); txt += `- ${fmtData(p.Data)}: ${fmtEur(p.Valor)} → ${it.map(i => `${i.Descricao} (${i.NumFatura || 'FALTA FATURA'})`).join(' + ') || p.Descricao}\n`; });
+    const per = n => `<button onclick="VISTAS['despesas.extrato'].periodo=${n};HUB.refrescar()" class="px-3 py-1.5 text-xs rounded-lg border font-semibold ${this.periodo === n ? 'bg-blue-600 text-white border-blue-600' : 'bg-white border-slate-300'}">${n ? 'Últimos ' + n + ' meses' : 'Tudo'}</button>`;
+    el.innerHTML = DESP.barra(db) + `<div class="space-y-4">
+      <div class="flex flex-wrap items-center gap-2 nao-imprimir">${per(3)}${per(6)}${per(12)}${per(0)}
+        <button onclick="window.print()" class="ml-auto bg-slate-800 hover:bg-slate-900 text-white text-xs font-medium px-4 py-2 rounded-lg">🖨️ Guardar PDF / imprimir</button></div>
+      <p class="text-xs text-slate-500 nao-imprimir">Para PDF: carrega em "Guardar PDF / imprimir" e, na janela que abre, escolhe <strong>Guardar como PDF</strong> em "Destino".</p>
+      <div id="area-impressao" class="bg-white p-6 rounded-xl border border-slate-200 shadow-sm space-y-5 max-w-3xl">
+        <div class="flex items-start justify-between gap-4 border-b border-slate-200 pb-4">
+          <div><div class="text-xs text-slate-500 uppercase tracking-wide">Resumo de pagamentos e faturas</div>
+            <div class="text-2xl font-bold">${esc(nomePessoa)}</div>
+            <div class="text-sm text-slate-600">${this.periodo ? `Últimos ${this.periodo} meses` : 'Todo o histórico'} · atualizado a ${fmtData(hoje())}</div></div>
+          <div class="text-right text-xs text-slate-500">Enviado por<br><span class="font-semibold text-slate-700">${esc(HUB.user.nome)}</span><br>${esc(HUB.user.email)}</div></div>
+        <div class="grid grid-cols-3 gap-3">
+          ${caixa('Transferido', fmtEur(totPago), pag.length + ' pagamento(s)', 'border-slate-200 bg-slate-50 text-slate-800')}
+          ${caixa('Faturas recebidas', fmtEur(totRec), recebidas.length + ' fatura(s)', 'border-emerald-300 bg-emerald-50 text-emerald-900')}
+          ${caixa('Faturas em falta', fmtEur(totFalta), falta.length ? falta.length + ' por emitir' : 'nenhuma ✔', falta.length ? 'border-red-300 bg-red-50 text-red-900' : 'border-emerald-300 bg-emerald-50 text-emerald-900')}</div>
+        ${falta.length ? `<div class="rounded-xl border-2 border-red-300 bg-red-50 p-4" style="break-inside: avoid"><div class="font-bold text-red-900 mb-2">⚠️ Pedimos a emissão destas faturas (já foram pagas)</div>
+          <table class="w-full text-sm">${falta.map(d => { const p = pag.find(x => x.ID === d.PagamentoID), ct = p && conta(p.ContaID);
+            return `<tr class="border-t border-red-200"><td class="py-2 font-semibold text-red-900">${esc(d.Descricao)}</td><td class="py-2 text-red-800 text-xs">pago a ${fmtData(p?.Data)}${ct ? ' · ' + esc(ct.Nome) : ''}</td><td class="py-2 text-right font-bold text-red-900">${fmtEur(d.Valor)}</td></tr>`; }).join('')}</table></div>`
+          : `<div class="rounded-xl border-2 border-emerald-300 bg-emerald-50 p-4 font-semibold text-emerald-900">✔ Todas as faturas deste período foram recebidas. Obrigado!</div>`}
+        <div><div class="font-bold text-slate-800 mb-2">Pagamentos e faturas correspondentes</div>
+          <div class="flex gap-4 text-xs text-slate-500 mb-3"><span><span class="text-emerald-600">✔</span> fatura recebida</span><span><span class="text-red-600">✘</span> fatura em falta</span></div>
+          <div class="space-y-3">${cartoes || UI.vazio('Sem pagamentos neste período.')}</div></div>
+      </div>
+      <details class="nao-imprimir"><summary class="text-sm text-blue-600 cursor-pointer">Versão em texto (WhatsApp / email)</summary>
+        <div class="mt-2 space-y-2"><textarea id="texto-desp" rows="12" class="w-full p-3 text-sm bg-slate-50 border border-slate-300 rounded-lg font-mono">${esc(txt)}</textarea>
+        <button onclick="copiar('texto-desp')" class="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-medium px-4 py-2 rounded-lg">Copiar texto</button></div></details></div>`;
   }
 };
 VISTAS['despesas.contas'] = {
