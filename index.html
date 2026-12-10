@@ -142,7 +142,7 @@
  * ============================================================
  */
 var HUB_SCHEMA = {
-  versao: 'v3.3',
+  versao: 'v3.4',
 
   grupos: ['', 'Família', 'Cuidados & Saúde', 'Casa & Bens', 'Finanças', 'Sistema'],
 
@@ -319,6 +319,8 @@ var HUB_SCHEMA = {
       refs: [{ tabela: 'DESP_PAGAMENTOS', campo: 'ContaID', rotulo: 'Pagamentos' }],
       campos: [
         { n: 'Nome', l: 'Nome da conta', t: 'texto', req: 1, lista: 1, ph: 'Ex: Lar - Mensalidade' },
+        { n: 'EntidadeID', l: 'Pertence a (entidade)', t: 'ref', tabela: 'PERFIS', filtro: { Tipo: ['Entidade'] }, criar: { Tipo: 'Entidade' }, lista: 1,
+          ph: 'Ex: Lar Solar São Miguel', ajuda: 'A quem pertence esta conta. Os pagamentos para esta conta ficam "Pago a" esta entidade.' },
         { n: 'NIB', l: 'NIB / IBAN', t: 'texto', req: 1, lista: 1, mono: 1 },
         { n: 'Notas', l: 'Notas', t: 'texto' }
       ]
@@ -331,7 +333,8 @@ var HUB_SCHEMA = {
         { n: 'Valor', l: 'Valor pago (€)', t: 'euro', req: 1, lista: 1 },
         { n: 'EntidadeID', l: 'Pago a', t: 'ref', tabela: 'PERFIS', filtro: { Tipo: ['Entidade'] }, criar: { Tipo: 'Entidade' }, req: 1, lista: 1,
           ph: 'Ex: Lar, Farmácia X, Clínica Y', ajuda: 'Escolhe da lista ou escreve um nome novo (fica criado).' },
-        { n: 'ContaID', l: 'Conta / NIB de destino (opcional)', t: 'ref', tabela: 'DESP_CONTAS' },
+        { n: 'ContaID', l: 'Conta / NIB de destino (opcional)', t: 'ref', tabela: 'DESP_CONTAS', dependeDe: 'EntidadeID',
+          ajuda: 'Mostra só as contas da entidade escolhida. Escolher uma conta preenche o "Pago a".' },
         { n: 'Descricao', l: 'Descrição', t: 'texto', req: 1, lista: 1, ph: 'Ex: Mensalidade dezembro + fisio' },
         { n: 'Notas', l: 'Notas', t: 'texto' }
       ]
@@ -925,6 +928,15 @@ var Motor = (function () {
     }
   };
   var DEPOIS = {
+    // a conta mudou de entidade: os pagamentos para essa conta acompanham
+    DESP_CONTAS: function (ctx, novo) {
+      if (!novo.EntidadeID) return;
+      (ctx.ler('DESP_PAGAMENTOS') || []).filter(function (p) { return p.ContaID === novo.ID && p.EntidadeID !== novo.EntidadeID; }).forEach(function (p) {
+        var o = {}; for (var k in p) o[k] = p[k];
+        o.EntidadeID = novo.EntidadeID;
+        escrever(ctx, 'DESP_PAGAMENTOS', o, p);
+      });
+    },
     ARR_CONTRATOS: function (ctx, novo, eraNovo) {
       if (eraNovo && novo.RendaInicial !== '' && novo.RendaInicial != null) {
         escrever(ctx, 'ARR_RENDAS', { ID: gerarId('RND'), DonoID: novo.DonoID, ContratoID: novo.ID, DesdeMes: novo.Inicio, Valor: novo.RendaInicial, Notas: 'Renda inicial' }, null);
@@ -961,9 +973,20 @@ var Motor = (function () {
     });
   }
 
+  /** Pagamento para uma conta: o "Pago a" é a entidade dona da conta. */
+  function pagoAPelaConta(ctx, t, entrada) {
+    if (t !== 'DESP_PAGAMENTOS' || !entrada.ContaID) return;
+    var conta = porId(ctx, 'DESP_CONTAS', entrada.ContaID);
+    if (!conta || !conta.EntidadeID) return;
+    if (entrada.EntidadeID && entrada.EntidadeID !== conta.EntidadeID)
+      erro('A conta "' + conta.Nome + '" pertence a ' + rotuloDe(ctx, 'PERFIS', porId(ctx, 'PERFIS', conta.EntidadeID)) + '. Escolhe outra conta ou muda o "Pago a".');
+    entrada.EntidadeID = conta.EntidadeID;
+  }
+
   function guardar(ctx, modId, t, entrada) {
     exigirModulo(ctx, modId, t);
     resolverNovos(ctx, t, entrada);
+    pagoAPelaConta(ctx, t, entrada);
     var tt = tab(t), P = ctx.user.perfilID;
     return ctx.store.bloquear(function () {
       ctx.limpar();
@@ -1724,13 +1747,15 @@ const HUB = {
           .sort((a, b) => String(a.Nome).localeCompare(String(b.Nome), 'pt'));
         input = `<input type="hidden" name="${c.n}" value="${esc(v)}"><input name="${c.n}__nome" list="dl-${c.n}" value="${esc(v ? this.rot(c.tabela, v) : '')}" autocomplete="off"
           placeholder="${esc(c.ph || 'Escolhe da lista ou escreve um nome novo')}" class="${cls}" ${dis}>
-          <datalist id="dl-${c.n}">${rows.map(r => `<option value="${esc(r.Nome)}"></option>`).join('')}</datalist>`;
+          <datalist id="dl-${c.n}">${rows.map(r => `<option value="${esc(r.Nome)}"></option>`).join('')}</datalist>
+          <p id="dica-${c.n}" class="text-[11px] mt-1 font-semibold"></p>`;
       } else if (c.t === 'ref') {
         let rows = this.linhas(c.tabela).filter(r => r.Arquivado !== 'Sim' && Motor.util.passaFiltro(r, c.filtro));
         if (c.tabela === 'PERFIS' && tabela === 'PARTILHAS' && c.n === 'ParaPerfilID') rows = rows.filter(r => r.ID !== this.user.perfilID);
-        const opts = rows.map(r => `<option value="${esc(r.ID)}" ${String(v) === r.ID ? 'selected' : ''}>${esc(this.rot(c.tabela, r.ID))}</option>`).join('');
+        if (c.dependeDe) { this._form.opcoes = this._form.opcoes || {}; this._form.opcoes[c.n] = rows; }
+        const opts = rows.map(r => `<option value="${esc(r.ID)}" ${c.dependeDe ? `data-ent="${esc(r[c.dependeDe] || '')}"` : ''} ${String(v) === r.ID ? 'selected' : ''}>${esc(this.rot(c.tabela, r.ID))}</option>`).join('');
         const fora = v && !rows.some(r => r.ID === v) ? `<option value="${esc(v)}" selected>${esc(this.rot(c.tabela, v))}</option>` : '';
-        input = `<select name="${c.n}" class="${cls}" ${dis} onchange="HUB.formSe()"><option value="">${rows.length ? '— escolher —' : '— ainda não há opções —'}</option>${fora}${opts}</select>`;
+        input = `<select name="${c.n}" class="${cls}" ${dis} ${c.dependeDe ? `data-depende="${c.dependeDe}"` : ''} onchange="HUB.formSe(this)"><option value="">${rows.length ? '— escolher —' : '— ainda não há opções —'}</option>${fora}${opts}</select>`;
       } else if (c.t === 'checks') {
         const sel = String(v || '').split(',').map(s => s.trim());
         const ops = [{ v: '*', l: 'Todos (atuais e futuros)' }, ...SCHEMA.modulos.filter(m => !m.sempre && !m.soAdmin).map(m => ({ v: m.id, l: m.nome }))];
@@ -1766,10 +1791,39 @@ const HUB = {
       ${donoHtml}${tt.campos.map(campoHtml).join('')}${auditoria}
       ${so_ver ? '' : `<button id="btn-modal" type="submit" class="w-full bg-blue-600 hover:bg-blue-700 text-white py-2.5 rounded-lg font-semibold">Guardar</button>`}</form>`;
     this.formSe();
+    $('form-reg').addEventListener('input', e => { if (/__nome$/.test(e.target.name || '')) this.formLigacoes(e.target); });
     $('modal').classList.remove('hidden'); $('modal').classList.add('flex');
   },
-  formSe() {
+  /** Ligações entre campos: dica de "entidade nova", e contas filtradas pela entidade (e vice-versa). */
+  formLigacoes(origem) {
+    const f = $('form-reg'); if (!f || !this._form) return;
+    const tt = SCHEMA.tabelas[this._form.tabela];
+    // conta escolhida → preenche a entidade
+    if (origem && origem.dataset && origem.dataset.depende) {
+      const op = origem.selectedOptions[0], comboNome = f.querySelector(`[name="${origem.dataset.depende}__nome"]`);
+      if (op && op.dataset.ent && comboNome) comboNome.value = this.rot('PERFIS', op.dataset.ent);
+    }
+    tt.campos.filter(c => c.criar).forEach(c => {
+      const inp = f.querySelector(`[name="${c.n}__nome"]`), dica = $('dica-' + c.n); if (!inp) return;
+      const r = this.resolverNome(c, inp.value), nome = inp.value.trim();
+      if (dica) dica.innerHTML = !nome ? '' : r[c.n] ? '<span class="text-emerald-700">✔ Entidade já existente</span>'
+        : `<span class="text-blue-700">➕ Vai ser criada a entidade «${esc(nome.replace(/\s+/g, ' '))}» ao guardar</span>`;
+      // contas que dependem desta entidade
+      tt.campos.filter(d => d.dependeDe === c.n).forEach(d => {
+        const sel = f.querySelector(`[name="${d.n}"]`), todas = (this._form.opcoes || {})[d.n]; if (!sel || !todas || sel.disabled) return;
+        const ent = r[c.n], atual = sel.value;
+        const lista = ent ? todas.filter(x => !x[c.n] || x[c.n] === ent) : nome ? todas.filter(x => !x[c.n]) : todas;
+        sel.innerHTML = `<option value="">${lista.length ? '— escolher —' : '— esta entidade ainda não tem contas —'}</option>` +
+          lista.map(x => `<option value="${esc(x.ID)}" data-ent="${esc(x[c.n] || '')}">${esc(this.rot(d.tabela, x.ID))}</option>`).join('');
+        const proprias = ent ? lista.filter(x => x[c.n] === ent) : [];
+        if (lista.some(x => x.ID === atual)) sel.value = atual;
+        else if (proprias.length === 1 && (!origem || /__nome$/.test(origem.name || ''))) sel.value = proprias[0].ID;
+      });
+    });
+  },
+  formSe(origem) {
     const f = $('form-reg'); if (!f) return;
+    this.formLigacoes(origem);
     const tt = SCHEMA.tabelas[this._form.tabela], val = {};
     new FormData(f).forEach((v, k) => { val[k] = v; });
     tt.campos.forEach(c => {
@@ -2545,7 +2599,7 @@ const DEMO = {
     g(P, 'contactos', 'CONTACTOS', { Nome: 'Oficina Exemplo', Categoria: 'Automóvel', Telefone: '210 111 111' });
     g(P, 'contactos', 'CONTACTOS', { Nome: 'Dr. Exemplo (médico de família)', Categoria: 'Saúde', Telefone: '210 222 222' });
     // despesas da avó
-    const c1 = g(P, 'despesas', 'DESP_CONTAS', { DonoID: avo, Nome: 'Lar Exemplo - Mensalidade', NIB: 'PT50 0000 1111 2222 3333 4444 5' });
+    const c1 = g(P, 'despesas', 'DESP_CONTAS', { DonoID: avo, EntidadeID__novo: 'Lar Exemplo', Nome: 'Lar Exemplo - Mensalidade', NIB: 'PT50 0000 1111 2222 3333 4444 5' });
     const c2 = g(P, 'despesas', 'DESP_CONTAS', { DonoID: avo, Nome: 'Lar Exemplo - Despesas', NIB: 'PT50 0000 5555 6666 7777 8888 9' });
     for (let i = -5; i <= 0; i++) {
       const m = M(i), nome = MESES_L[Number(m.slice(5, 7)) - 1];
