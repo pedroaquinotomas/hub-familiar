@@ -142,7 +142,7 @@
  * ============================================================
  */
 var HUB_SCHEMA = {
-  versao: 'v3.2',
+  versao: 'v3.3',
 
   grupos: ['', 'Família', 'Cuidados & Saúde', 'Casa & Bens', 'Finanças', 'Sistema'],
 
@@ -329,7 +329,9 @@ var HUB_SCHEMA = {
       campos: [
         { n: 'Data', l: 'Data da transferência', t: 'data', req: 1, lista: 1 },
         { n: 'Valor', l: 'Valor pago (€)', t: 'euro', req: 1, lista: 1 },
-        { n: 'ContaID', l: 'Conta / NIB de destino', t: 'ref', tabela: 'DESP_CONTAS', lista: 1 },
+        { n: 'EntidadeID', l: 'Pago a', t: 'ref', tabela: 'PERFIS', filtro: { Tipo: ['Entidade'] }, criar: { Tipo: 'Entidade' }, req: 1, lista: 1,
+          ph: 'Ex: Lar, Farmácia X, Clínica Y', ajuda: 'Escolhe da lista ou escreve um nome novo (fica criado).' },
+        { n: 'ContaID', l: 'Conta / NIB de destino (opcional)', t: 'ref', tabela: 'DESP_CONTAS' },
         { n: 'Descricao', l: 'Descrição', t: 'texto', req: 1, lista: 1, ph: 'Ex: Mensalidade dezembro + fisio' },
         { n: 'Notas', l: 'Notas', t: 'texto' }
       ]
@@ -344,6 +346,8 @@ var HUB_SCHEMA = {
         { n: 'Categoria', l: 'Categoria', t: 'opcoes', opcoes: ['Mensalidade', 'Fisioterapia', 'Saúde/Outro', 'Extra', 'Nota de Crédito'] },
         { n: 'Valor', l: 'Valor (€)', t: 'euro', req: 1, lista: 1, ajuda: 'Negativo nas notas de crédito.' },
         { n: 'PagamentoID', l: 'Pagamento associado', t: 'ref', tabela: 'DESP_PAGAMENTOS', lista: 1 },
+        { n: 'EntidadeID', l: 'Emitida por', t: 'ref', tabela: 'PERFIS', filtro: { Tipo: ['Entidade'] }, criar: { Tipo: 'Entidade' },
+          ajuda: 'Vazio = a mesma entidade do pagamento.' },
         { n: 'ElegivelReembolso', l: 'Reembolsável?', t: 'opcoes', opcoes: ['Não', 'Sim'], padrao: 'Não' },
         { n: 'Ficheiro', l: 'Fatura (PDF)', t: 'ficheiro' },
         { n: 'Notas', l: 'Notas', t: 'texto' }
@@ -354,8 +358,8 @@ var HUB_SCHEMA = {
       pai: { tabela: 'DESP_DESPESAS', campo: 'DespesaID' },
       campos: [
         { n: 'DespesaID', l: 'Despesa', t: 'ref', tabela: 'DESP_DESPESAS', req: 1, lista: 1 },
-        { n: 'EntidadeID', l: 'Entidade', t: 'ref', tabela: 'PERFIS', filtro: { Tipo: ['Entidade'] }, req: 1, lista: 1,
-          ajuda: 'ADSE, EDP, seguro de saúde… cria novas em Pessoas e bens → Entidades.' },
+        { n: 'EntidadeID', l: 'Entidade', t: 'ref', tabela: 'PERFIS', filtro: { Tipo: ['Entidade'] }, criar: { Tipo: 'Entidade' }, req: 1, lista: 1,
+          ajuda: 'ADSE, EDP, seguro de saúde… escolhe ou escreve um nome novo.' },
         { n: 'CodigoPedido', l: 'Código do pedido (portal)', t: 'texto', mono: 1, lista: 1 },
         { n: 'DataPedido', l: 'Data de submissão', t: 'data', lista: 1 },
         { n: 'ValorPedido', l: 'Valor pedido (€)', t: 'euro', req: 1, lista: 1 },
@@ -936,8 +940,30 @@ var Motor = (function () {
     ctx.limpar();
   }
 
+  /** Campos "escolhe ou escreve um nome novo": se o nome não existe, cria a entidade. */
+  function resolverNovos(ctx, t, entrada) {
+    tab(t).campos.forEach(function (c) {
+      var k = c.n + '__novo', nome = String(entrada[k] == null ? '' : entrada[k]).replace(/\s+/g, ' ').trim();
+      delete entrada[k];
+      if (!c.criar || !nome || entrada[c.n]) return;
+      var igual = function (r) { return passaFiltro(r, c.filtro) && String(r.Nome || '').trim().toLowerCase() === nome.toLowerCase(); };
+      var ex = visiveis(ctx, c.tabela).filter(igual)[0];
+      if (ex) { entrada[c.n] = ex.ID; return; }
+      ctx.store.bloquear(function () {
+        ctx.limpar();
+        var ja = visiveis(ctx, c.tabela).filter(igual)[0];
+        if (ja) { entrada[c.n] = ja.ID; return; }
+        var o = normalizar(c.tabela, Object.assign({ Nome: nome }, c.criar), null);
+        o.ID = gerarId(tab(c.tabela).prefixo); o.DonoID = ctx.user.perfilID;
+        escrever(ctx, c.tabela, o, null);
+        entrada[c.n] = o.ID;
+      });
+    });
+  }
+
   function guardar(ctx, modId, t, entrada) {
     exigirModulo(ctx, modId, t);
+    resolverNovos(ctx, t, entrada);
     var tt = tab(t), P = ctx.user.perfilID;
     return ctx.store.bloquear(function () {
       ctx.limpar();
@@ -1285,6 +1311,26 @@ var Motor = (function () {
     L.push('END:VCALENDAR');
     return L.map(icsDobrar).join('\r\n') + '\r\n';
   }
+
+  /* Despesas: um pagamento e as faturas que ele paga, num só passo. */
+  ACOES['despesas.registarPagamento'] = { fn: function (ctx, p) {
+    var pag = p.pagamento || {};
+    var vazia = function (f) { return !String(f.Descricao || '').trim() && !String(f.Valor || '').trim() && !String(f.NumFatura || '').trim(); };
+    var fats = (p.faturas || []).filter(function (f) { return !vazia(f); });
+    fats.forEach(function (f, i) {
+      if (!String(f.Descricao || '').trim()) f.Descricao = pag.Descricao;
+      try { normalizar('DESP_DESPESAS', Object.assign({}, f), null); }
+      catch (e) { erro('Fatura ' + (i + 1) + ': ' + e.message); }
+    });
+    var pid = guardar(ctx, 'despesas', 'DESP_PAGAMENTOS', pag);
+    var dono = porId(ctx, 'DESP_PAGAMENTOS', pid).DonoID;
+    fats.forEach(function (f) {
+      var reg = {}; for (var k in f) reg[k] = f[k];
+      reg.ID = ''; reg.PagamentoID = pid; reg.DonoID = dono;
+      guardar(ctx, 'despesas', 'DESP_DESPESAS', reg);
+    });
+    return { id: pid, faturas: fats.length };
+  } };
 
   function rotear(ctx, req) {
     switch (req.action) {
@@ -1673,6 +1719,12 @@ const HUB = {
       const req = c.req ? 'data-req="1"' : '';
       if (c.t === 'opcoes') {
         input = `<select name="${c.n}" class="${cls}" ${dis} onchange="HUB.formSe()">${c.req ? '' : '<option value=""></option>'}${(c.opcoes || []).map(o => { const ov = typeof o === 'object' ? o.v : o, ol = typeof o === 'object' ? o.l : o; return `<option value="${esc(ov)}" ${String(v) === String(ov) ? 'selected' : ''}>${esc(ol)}</option>`; }).join('')}</select>`;
+      } else if (c.t === 'ref' && c.criar) {
+        const rows = this.linhas(c.tabela).filter(r => r.Arquivado !== 'Sim' && Motor.util.passaFiltro(r, c.filtro))
+          .sort((a, b) => String(a.Nome).localeCompare(String(b.Nome), 'pt'));
+        input = `<input type="hidden" name="${c.n}" value="${esc(v)}"><input name="${c.n}__nome" list="dl-${c.n}" value="${esc(v ? this.rot(c.tabela, v) : '')}" autocomplete="off"
+          placeholder="${esc(c.ph || 'Escolhe da lista ou escreve um nome novo')}" class="${cls}" ${dis}>
+          <datalist id="dl-${c.n}">${rows.map(r => `<option value="${esc(r.Nome)}"></option>`).join('')}</datalist>`;
       } else if (c.t === 'ref') {
         let rows = this.linhas(c.tabela).filter(r => r.Arquivado !== 'Sim' && Motor.util.passaFiltro(r, c.filtro));
         if (c.tabela === 'PERFIS' && tabela === 'PARTILHAS' && c.n === 'ParaPerfilID') rows = rows.filter(r => r.ID !== this.user.perfilID);
@@ -1731,10 +1783,11 @@ const HUB = {
     const { mod, tabela, id, depois } = this._form, tt = SCHEMA.tabelas[tabela];
     const fd = new FormData(e.target), reg = { ID: id };
     tt.campos.forEach(c => { reg[c.n] = c.t === 'checks' ? fd.getAll(c.n).join(',') : (fd.get(c.n) ?? ''); });
+    tt.campos.filter(c => c.criar && fd.has(c.n + '__nome')).forEach(c => Object.assign(reg, this.resolverNome(c, fd.get(c.n + '__nome'))));
     if (fd.has('DonoID')) reg.DonoID = fd.get('DonoID');
     const btn = $('btn-modal'); btn.disabled = true; btn.textContent = 'A guardar…';
     try {
-      const resp = await this.api('dados.guardar', { modulo: mod, tabela, registo: reg });
+      const resp = this._form.aoSubmeter ? await this._form.aoSubmeter(reg, fd) : await this.api('dados.guardar', { modulo: mod, tabela, registo: reg });
       const novoId = resp._id; delete resp._id;
       this.db[mod] = resp;
       this.invalidarOutros(mod);
@@ -1743,6 +1796,13 @@ const HUB = {
       if (depois) depois(novoId); else this.refrescar();
       this.carregarAlertas();
     } catch (x) { toast(x.message, 'erro'); btn.disabled = false; btn.textContent = 'Guardar'; }
+  },
+  /** "Escolhe ou escreve": nome que já existe → o seu ID; nome novo → criado no servidor. */
+  resolverNome(c, nome) {
+    nome = String(nome || '').replace(/\s+/g, ' ').trim();
+    if (!nome) return { [c.n]: '' };
+    const ex = this.linhas(c.tabela).find(r => Motor.util.passaFiltro(r, c.filtro) && String(r.Nome || '').trim().toLowerCase() === nome.toLowerCase());
+    return ex ? { [c.n]: ex.ID } : { [c.n]: '', [c.n + '__novo']: nome };
   },
   invalidarOutros(mod) {
     // os outros módulos continuam a abrir logo (cópia local), mas são revistos ao abrir
@@ -1982,10 +2042,75 @@ const DESP = {
       <select onchange="DESP.pessoa=this.value;HUB.refrescar()" class="border border-slate-300 rounded-lg px-2 py-1.5 font-semibold">${ps.map(p => `<option value="${p.ID}" ${p.ID === this.sel(db) ? 'selected' : ''}>${esc(p.Nome)}</option>`).join('')}</select></div>`;
   },
   form(tabela, id, pre = {}) { HUB.form({ mod: 'despesas', tabela, id, pre: Object.assign({ DonoID: this.pessoa }, pre) }); },
+  /** Novo pagamento com as faturas que ele paga, num só passo. */
+  novoPagamento(pre = {}) {
+    const ultimo = DESP.porData(DESP.t(HUB.db.despesas || {}, 'DESP_PAGAMENTOS'), 'Data')[0];
+    HUB.form({ mod: 'despesas', tabela: 'DESP_PAGAMENTOS', titulo: 'Novo pagamento',
+      pre: Object.assign({ DonoID: this.pessoa, Data: hoje(), EntidadeID: ultimo ? ultimo.EntidadeID : '' }, pre) });
+    $('btn-modal').insertAdjacentHTML('beforebegin', `<div class="border-t border-slate-200 pt-3 space-y-2">
+      <div class="flex items-center justify-between"><div class="font-bold text-slate-800">Faturas deste pagamento</div><div id="fat-soma" class="text-xs"></div></div>
+      <p class="text-[11px] text-slate-500">Se a fatura ainda não chegou, deixa o nº vazio: fica marcada como <strong>fatura em falta</strong>. Linhas vazias são ignoradas.</p>
+      <div id="fat-linhas" class="space-y-2"></div>
+      <button type="button" onclick="DESP.maisFatura()" class="text-xs font-semibold text-blue-600 hover:underline">+ outra fatura</button></div>`);
+    this.nFat = 0; this.maisFatura();
+    const f = $('form-reg');
+    f.addEventListener('input', e => {
+      if (e.target.name === 'Valor' || e.target.name === 'Descricao') {
+        const v0 = f.querySelector('[name="F0_Valor"]');
+        if (e.target.name === 'Valor' && v0 && v0.dataset.auto === '1' && f.querySelectorAll('[data-fatura]').length === 1) v0.value = e.target.value;
+      }
+      if (/^F\d+_Valor$/.test(e.target.name)) e.target.dataset.auto = '0';
+      this.somaFaturas();
+    });
+    HUB._form.aoSubmeter = reg => this.gravarPagamento(reg);
+  },
+  maisFatura() {
+    const i = this.nFat++, cls = 'w-full border border-slate-300 rounded-lg p-1.5 text-sm focus:outline-none focus:border-blue-600';
+    const cats = SCHEMA.tabelas.DESP_DESPESAS.campos.find(c => c.n === 'Categoria').opcoes;
+    $('fat-linhas').insertAdjacentHTML('beforeend', `<div data-fatura="${i}" class="bg-slate-50 border border-slate-200 rounded-lg p-2.5 space-y-2">
+      <div class="grid grid-cols-3 gap-2">
+        <input name="F${i}_Descricao" placeholder="Descrição (vazio = a do pagamento)" class="${cls} col-span-2">
+        <input name="F${i}_Valor" inputmode="decimal" placeholder="Valor €" data-auto="${i === 0 ? '1' : '0'}" value="${i === 0 ? esc($('form-reg').querySelector('[name="Valor"]').value) : ''}" class="${cls}"></div>
+      <div class="grid grid-cols-3 gap-2">
+        <input name="F${i}_NumFatura" placeholder="Nº fatura" class="${cls} font-mono">
+        <input name="F${i}_DataFatura" type="date" class="${cls}">
+        <select name="F${i}_Categoria" class="${cls}"><option value="">Categoria</option>${cats.map(o => `<option>${esc(o)}</option>`).join('')}</select></div>
+      <div class="flex flex-wrap items-center gap-3 text-xs">
+        <label class="flex items-center gap-1.5"><input type="checkbox" name="F${i}_Reemb"> Reembolsável</label>
+        <input type="hidden" name="F${i}_Ficheiro"><span id="fich-F${i}_Ficheiro" class="text-slate-500">Sem PDF</span>
+        <label class="bg-white border border-slate-300 hover:bg-slate-100 px-2 py-1 rounded cursor-pointer">PDF da fatura<input type="file" class="hidden" accept=".pdf,image/*" onchange="HUB.enviarFicheiro(this,'F${i}_Ficheiro')"></label>
+        ${i ? `<button type="button" onclick="this.closest('[data-fatura]').remove();DESP.somaFaturas()" class="ml-auto text-red-500 hover:underline">remover</button>` : ''}</div></div>`);
+    this.somaFaturas();
+  },
+  lerFaturas() {
+    const f = $('form-reg'), g = n => (f.querySelector(`[name="${n}"]`) || {}).value || '';
+    return [...f.querySelectorAll('[data-fatura]')].map(b => { const i = b.dataset.fatura; return {
+      Descricao: g(`F${i}_Descricao`).trim(), Valor: g(`F${i}_Valor`).trim(), NumFatura: g(`F${i}_NumFatura`).trim(), DataFatura: g(`F${i}_DataFatura`),
+      Categoria: g(`F${i}_Categoria`), ElegivelReembolso: f.querySelector(`[name="F${i}_Reemb"]`).checked ? 'Sim' : 'Não', Ficheiro: g(`F${i}_Ficheiro`) }; });
+  },
+  somaFaturas() {
+    const el = $('fat-soma'); if (!el) return;
+    const num = x => Number(String(x || '').replace(/\s/g, '').replace(',', '.')) || 0;
+    const fats = this.lerFaturas().filter(x => x.Valor);
+    const soma = r2(fats.reduce((s, x) => s + num(x.Valor), 0)), pago = num($('form-reg').querySelector('[name="Valor"]').value), dif = r2(pago - soma);
+    el.innerHTML = !fats.length ? '<span class="text-slate-400">Sem faturas</span>' : Math.abs(dif) < 0.01
+      ? `<span class="text-emerald-700 font-semibold">✔ Faturas = pagamento (${fmtEur(soma)})</span>`
+      : `<span class="text-amber-700 font-semibold">Faturas ${fmtEur(soma)} · diferença ${fmtEur(dif)}</span>`;
+  },
+  async gravarPagamento(reg) {
+    const r = await HUB.api('modulo.acao', { modulo: 'despesas', acao: 'registarPagamento', params: { pagamento: reg, faturas: this.lerFaturas() } });
+    const dados = r.dados; dados._id = r.resultado.id;
+    return dados;
+  },
+  entidadeDe(db, d) {
+    if (d.EntidadeID) return d.EntidadeID;
+    const p = d.PagamentoID ? (db.DESP_PAGAMENTOS || []).find(x => x.ID === d.PagamentoID) : null;
+    return p ? p.EntidadeID || '' : '';
+  },
   porData: (l, c) => l.slice().sort((a, b) => String(b[c] || '9999').localeCompare(String(a[c] || '9999'))),
   acoes(vista) {
     const out = [];
-    if (['resumo', 'pagamentos'].includes(vista)) out.push(UI.botao('+ Pagamento', "DESP.form('DESP_PAGAMENTOS')", 'bg-slate-800 hover:bg-slate-900 text-white'));
+    if (['resumo', 'pagamentos'].includes(vista)) out.push(UI.botao('+ Pagamento (e faturas)', "DESP.novoPagamento()", 'bg-slate-800 hover:bg-slate-900 text-white'));
     if (['resumo', 'faturas'].includes(vista)) out.push(UI.botao('+ Fatura / despesa', "DESP.form('DESP_DESPESAS')"));
     return out.join('');
   }
@@ -2044,13 +2169,13 @@ VISTAS['despesas.pagamentos'] = {
       const conta = (db.DESP_CONTAS || []).find(x => x.ID === p.ContaID), itens = desp.filter(d => d.PagamentoID === p.ID);
       const soma = r2(itens.reduce((s, d) => s + Number(d.Valor || 0), 0)), dif = r2(Number(p.Valor) - soma);
       return `<tr><td class="p-3 font-medium whitespace-nowrap">${fmtData(p.Data)}</td>
-        <td class="p-3 text-xs"><div class="font-semibold">${esc(conta ? conta.Nome : '—')}</div><div class="font-mono text-slate-400">${esc(conta ? conta.NIB : '')}</div></td>
+        <td class="p-3 text-xs"><div class="font-semibold">${esc(p.EntidadeID ? HUB.rot('PERFIS', p.EntidadeID) : '—')}</div>${conta ? `<div class="text-slate-500">${esc(conta.Nome)}</div><div class="font-mono text-slate-400">${esc(conta.NIB || '')}</div>` : ''}</td>
         <td class="p-3">${esc(p.Descricao)}</td><td class="p-3 text-right font-bold whitespace-nowrap">${fmtEur(p.Valor)}</td>
         <td class="p-3 text-right whitespace-nowrap ${Math.abs(dif) > 0.01 ? 'text-amber-600 font-semibold' : 'text-emerald-600'}">${fmtEur(soma)}${Math.abs(dif) > 0.01 ? `<div class="text-[11px]">dif. ${fmtEur(dif)}</div>` : ''}</td>
         <td class="p-3 text-xs">${itens.map(i => `<div>• ${esc(i.Descricao)}: <strong>${i.NumFatura ? esc(i.NumFatura) : '<span class="text-red-600">SEM FATURA</span>'}</strong> (${fmtEur(i.Valor)})</div>`).join('') || '<span class="text-slate-400">Nada associado</span>'}</td>
         <td class="p-3">${HUB.botoesLinha('despesas', 'DESP_PAGAMENTOS', p)}</td></tr>`;
     }).join('');
-    el.innerHTML = DESP.barra(db) + UI.tabela([{ l: 'Data' }, { l: 'Conta / NIB' }, { l: 'Descrição' }, { l: 'Pago', dir: 1 }, { l: 'Faturado', dir: 1 }, { l: 'Faturas associadas' }, { l: '' }], linhas, 'Ainda não há pagamentos.');
+    el.innerHTML = DESP.barra(db) + UI.tabela([{ l: 'Data' }, { l: 'Pago a' }, { l: 'Descrição' }, { l: 'Pago', dir: 1 }, { l: 'Faturado', dir: 1 }, { l: 'Faturas associadas' }, { l: '' }], linhas, 'Ainda não há pagamentos.');
   }
 };
 VISTAS['despesas.reembolsos'] = {
@@ -2073,10 +2198,21 @@ VISTAS['despesas.reembolsos'] = {
   }
 };
 VISTAS['despesas.extrato'] = {
-  periodo: 6,
+  periodo: 6, entidade: '',
+  /** Entidades com pagamentos desta pessoa; por omissão a que tem mais (normalmente o lar). */
+  entidades(db) {
+    const conta = {};
+    DESP.t(db, 'DESP_PAGAMENTOS').forEach(p => { const e = p.EntidadeID || ''; conta[e] = (conta[e] || 0) + 1; });
+    DESP.t(db, 'DESP_DESPESAS').filter(d => !d.PagamentoID).forEach(d => { const e = DESP.entidadeDe(db, d); if (!(e in conta)) conta[e] = 0; });
+    return Object.keys(conta).sort((a, b) => conta[b] - conta[a]).map(id => ({ ID: id, Nome: id ? HUB.rot('PERFIS', id) : 'Sem entidade' }));
+  },
   render(el, c) {
     const db = c.db, pessoa = DESP.sel(db), nomePessoa = HUB.rot('PERFIS', pessoa);
-    const todasD = DESP.t(db, 'DESP_DESPESAS'), todosP = DESP.porData(DESP.t(db, 'DESP_PAGAMENTOS'), 'Data');
+    const ents = this.entidades(db);
+    if (!ents.some(e => e.ID === this.entidade)) this.entidade = ents[0] ? ents[0].ID : '';
+    const ent = this.entidade, nomeEnt = ent ? HUB.rot('PERFIS', ent) : 'Sem entidade';
+    const todasD = DESP.t(db, 'DESP_DESPESAS').filter(d => DESP.entidadeDe(db, d) === ent);
+    const todosP = DESP.porData(DESP.t(db, 'DESP_PAGAMENTOS').filter(p => (p.EntidadeID || '') === ent), 'Data');
     const limite = this.periodo ? Motor.util.addMeses(hoje().slice(0, 7), -this.periodo + 1) : '0000-00';
     const pag = todosP.filter(p => String(p.Data).slice(0, 7) >= limite);
     const ids = new Set(pag.map(p => p.ID));
@@ -2113,6 +2249,8 @@ VISTAS['despesas.extrato'] = {
     pag.slice(0, 8).forEach(p => { const it = desp.filter(d => d.PagamentoID === p.ID); txt += `- ${fmtData(p.Data)}: ${fmtEur(p.Valor)} → ${it.map(i => `${i.Descricao} (${i.NumFatura || 'FALTA FATURA'})`).join(' + ') || p.Descricao}\n`; });
     const per = n => `<button onclick="VISTAS['despesas.extrato'].periodo=${n};HUB.refrescar()" class="px-3 py-1.5 text-xs rounded-lg border font-semibold ${this.periodo === n ? 'bg-blue-600 text-white border-blue-600' : 'bg-white border-slate-300'}">${n ? 'Últimos ' + n + ' meses' : 'Tudo'}</button>`;
     el.innerHTML = DESP.barra(db) + `<div class="space-y-4">
+      <div class="flex flex-wrap items-center gap-2 nao-imprimir text-sm"><span class="text-slate-500">Para:</span>
+        <select onchange="VISTAS['despesas.extrato'].entidade=this.value;HUB.refrescar()" class="border border-slate-300 rounded-lg px-2 py-1.5 font-semibold">${ents.map(e => `<option value="${esc(e.ID)}" ${e.ID === ent ? 'selected' : ''}>${esc(e.Nome)}</option>`).join('') || '<option>—</option>'}</select></div>
       <div class="flex flex-wrap items-center gap-2 nao-imprimir">${per(3)}${per(6)}${per(12)}${per(0)}
         <button onclick="window.print()" class="ml-auto bg-slate-800 hover:bg-slate-900 text-white text-xs font-medium px-4 py-2 rounded-lg">🖨️ Guardar PDF / imprimir</button></div>
       <p class="text-xs text-slate-500 nao-imprimir">Para PDF: carrega em "Guardar PDF / imprimir" e, na janela que abre, escolhe <strong>Guardar como PDF</strong> em "Destino".</p>
@@ -2120,6 +2258,7 @@ VISTAS['despesas.extrato'] = {
         <div class="flex items-start justify-between gap-4 border-b border-slate-200 pb-4">
           <div><div class="text-xs text-slate-500 uppercase tracking-wide">Resumo de pagamentos e faturas</div>
             <div class="text-2xl font-bold">${esc(nomePessoa)}</div>
+            <div class="text-sm font-semibold text-slate-700">Para: ${esc(nomeEnt)}</div>
             <div class="text-sm text-slate-600">${this.periodo ? `Últimos ${this.periodo} meses` : 'Todo o histórico'} · atualizado a ${fmtData(hoje())}</div></div>
           <div class="text-right text-xs text-slate-500">Enviado por<br><span class="font-semibold text-slate-700">${esc(HUB.user.nome)}</span><br>${esc(HUB.user.email)}</div></div>
         <div class="grid grid-cols-3 gap-3">
@@ -2410,7 +2549,7 @@ const DEMO = {
     const c2 = g(P, 'despesas', 'DESP_CONTAS', { DonoID: avo, Nome: 'Lar Exemplo - Despesas', NIB: 'PT50 0000 5555 6666 7777 8888 9' });
     for (let i = -5; i <= 0; i++) {
       const m = M(i), nome = MESES_L[Number(m.slice(5, 7)) - 1];
-      const pag = g(P, 'despesas', 'DESP_PAGAMENTOS', { DonoID: avo, Data: m + '-05', Valor: 1775, ContaID: c1, Descricao: `Mensalidade + fisio ${nome}` });
+      const pag = g(P, 'despesas', 'DESP_PAGAMENTOS', { DonoID: avo, Data: m + '-05', Valor: 1775, EntidadeID__novo: 'Lar Exemplo', ContaID: c1, Descricao: `Mensalidade + fisio ${nome}` });
       g(P, 'despesas', 'DESP_DESPESAS', { DonoID: avo, NumFatura: 'FR 2026/' + (120 + i * 2 + 20), DataFatura: m + '-20', Descricao: 'Mensalidade ' + nome, Categoria: 'Mensalidade', Valor: 1675, PagamentoID: pag });
       const semF = i >= -1;
       const f = g(P, 'despesas', 'DESP_DESPESAS', { DonoID: avo, NumFatura: semF ? '' : 'FR 2026/' + (121 + i * 2 + 20), DataFatura: semF ? '' : m + '-20', Descricao: 'Fisioterapia ' + nome, Categoria: 'Fisioterapia', Valor: 100, PagamentoID: pag, ElegivelReembolso: 'Sim' });
@@ -2418,7 +2557,7 @@ const DEMO = {
       else if (i === -3) g(P, 'despesas', 'DESP_REEMBOLSOS', { DespesaID: f, EntidadeID: adse, DataPedido: m + '-25', ValorPedido: 100, Estado: 'Recusado', Notas: 'Falta prescrição' });
       else if (i === -2) g(P, 'despesas', 'DESP_REEMBOLSOS', { DespesaID: f, EntidadeID: adse, DataPedido: m + '-25', ValorPedido: 100 });
     }
-    const farm = g(P, 'despesas', 'DESP_PAGAMENTOS', { DonoID: avo, Data: M(-2) + '-12', Valor: 42.3, ContaID: c2, Descricao: 'Farmácia' });
+    const farm = g(P, 'despesas', 'DESP_PAGAMENTOS', { DonoID: avo, Data: M(-2) + '-12', Valor: 42.3, EntidadeID__novo: 'Farmácia Exemplo', Descricao: 'Farmácia' });
     g(P, 'despesas', 'DESP_DESPESAS', { DonoID: avo, NumFatura: 'FT 887', DataFatura: M(-2) + '-10', Descricao: 'Farmácia', Categoria: 'Saúde/Outro', Valor: 45.3, PagamentoID: farm, ElegivelReembolso: 'Sim' });
     // arrendamento fictício: 14 meses
     const inq = g(P, 'arrendamentos', 'PERFIS', { Tipo: 'Inquilino', Nome: 'Sr. João (fictício)', Telefone: '910 000 000' });
