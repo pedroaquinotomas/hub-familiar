@@ -2262,9 +2262,9 @@ VISTAS['despesas.pagamentos'] = {
     const linhas = DESP.porData(DESP.t(db, 'DESP_PAGAMENTOS'), 'Data').map(p => {
       const conta = (db.DESP_CONTAS || []).find(x => x.ID === p.ContaID), e = Motor.util.estadoPagamento(p, desp), et = DESP.etiqueta(e);
       return `<tr><td class="p-3 font-medium whitespace-nowrap">${fmtData(p.Data)}</td>
-        <td class="p-3"><div class="font-semibold">${esc(p.EntidadeID ? HUB.rot('PERFIS', p.EntidadeID) : '—')}</div>${conta ? `<div class="text-[11px] text-slate-500 whitespace-nowrap">${esc(conta.Nome)}${conta.NIB ? ' · NIB ' + DESP.nibCurto(conta.NIB) : ''}</div>` : ''}</td>
+        <td class="p-3"><div class="font-semibold">${esc(p.EntidadeID ? HUB.rot('PERFIS', p.EntidadeID) : '—')}</div>${conta ? `<div class="text-[11px] text-slate-500">${esc(conta.Nome)}${conta.NIB ? ' · NIB ' + DESP.nibCurto(conta.NIB) : ''}</div>` : ''}</td>
         <td class="p-3">${esc(p.Descricao)}</td><td class="p-3 text-right font-bold whitespace-nowrap">${fmtEur(p.Valor)}</td>
-        <td class="p-3 text-xs">${e.itens.map(i => `<div class="whitespace-nowrap">${i.NumFatura ? '<span class="text-emerald-600">✔</span>' : '<span class="text-red-600">✘</span>'} ${esc(i.Descricao)}: <strong>${i.NumFatura ? esc(i.NumFatura) : '<span class="text-red-700">fatura em falta</span>'}</strong> (${fmtEur(i.Valor)})</div>`).join('') || '<span class="text-slate-400">Nenhuma fatura registada</span>'}</td>
+        <td class="p-3 text-xs">${e.itens.map(i => `<div class="mb-0.5">${i.NumFatura ? '<span class="text-emerald-600">✔</span>' : '<span class="text-red-600">✘</span>'} ${esc(i.Descricao)}: <strong>${i.NumFatura ? esc(i.NumFatura) : '<span class="text-red-700">fatura em falta</span>'}</strong> (${fmtEur(i.Valor)})</div>`).join('') || '<span class="text-slate-400">Nenhuma fatura registada</span>'}</td>
         <td class="p-3"><span class="inline-block text-xs font-bold px-2.5 py-1 rounded-full border whitespace-nowrap ${et[1]}">${esc(et[0])}</span>
           ${e.estado === 'falta' && r2(e.valor - e.registado) > 0.01 ? `<div class="mt-1">${DESP.btnRegistar({ PagamentoID: p.ID, Descricao: p.Descricao, Valor: r2(e.valor - e.registado) }, p._nivel, 'text-xs font-semibold text-blue-600 hover:underline')}</div>` : ''}</td>
         <td class="p-3">${HUB.botoesLinha('despesas', 'DESP_PAGAMENTOS', p)}</td></tr>`;
