@@ -142,7 +142,7 @@
  * ============================================================
  */
 var HUB_SCHEMA = {
-  versao: 'v3.5',
+  versao: 'v3.6',
 
   grupos: ['', 'Família', 'Cuidados & Saúde', 'Casa & Bens', 'Finanças', 'Sistema'],
 
@@ -216,9 +216,13 @@ var HUB_SCHEMA = {
         { id: 'despesasimovel', nome: 'Despesas do imóvel', icone: '🧱', tabela: 'ARR_DESPESAS' },
         { id: 'inquilinos', nome: 'Inquilinos', icone: '🧑‍💼', tabela: 'PERFIS', filtro: { Tipo: ['Inquilino'] } }
       ] },
-    { id: 'servicos', nome: 'Contratos e subscrições', icone: '📑', grupo: 'Finanças',
-      descricao: 'Luz, gás, internet, telemóveis, streaming… com fim de fidelização.',
-      menu: [{ id: 'lista', nome: 'Contratos', icone: '📑', tabela: 'SERVICOS' }] },
+    { id: 'servicos', nome: 'Mensalidades e subscrições', icone: '🔁', grupo: 'Finanças',
+      descricao: 'Lar, streaming, ginásio, luz, internet… prestações previstas, aumentos e pagamentos.',
+      menu: [
+        { id: 'prestacoes', nome: 'Prestações', icone: '📆', vista: 'custom' },
+        { id: 'lista', nome: 'Mensalidades', icone: '🔁', tabela: 'SERVICOS' },
+        { id: 'precos', nome: 'Alterações de preço', icone: '📈', tabela: 'SERV_PRECOS' }
+      ] },
 
     { id: 'admin', nome: 'Administração', icone: '⚙️', grupo: 'Sistema', soAdmin: true,
       descricao: 'Utilizadores, acessos e módulos.',
@@ -333,6 +337,8 @@ var HUB_SCHEMA = {
           ph: 'Ex: Lar, Farmácia X, Clínica Y', ajuda: 'Escolhe da lista ou escreve um nome novo (fica criado).' },
         { n: 'ContaID', l: 'Conta / NIB de destino (opcional)', t: 'ref', tabela: 'DESP_CONTAS', dependeDe: 'EntidadeID',
           ajuda: 'Mostra só as contas da entidade escolhida. Escolher uma conta preenche o "Pago a".' },
+        { n: 'Prestacao', l: 'Paga a prestação (opcional)', t: 'prestacao',
+          ajuda: 'Se este pagamento inclui uma mensalidade, escolhe-a: fica paga. O resto do valor são extras (faturas abaixo).' },
         { n: 'Data', l: 'Data da transferência', t: 'data', req: 1, lista: 1 },
         { n: 'Valor', l: 'Valor pago (€)', t: 'euro', req: 1, lista: 1 },
         { n: 'Descricao', l: 'Descrição', t: 'texto', req: 1, lista: 1, ph: 'Ex: Mensalidade dezembro + fisio' },
@@ -504,20 +510,40 @@ var HUB_SCHEMA = {
       alertas: [{ campo: 'Proxima', texto: '{Tipo} de {AnimalID}' }]
     },
     SERVICOS: {
-      folha: 'SERVICOS', prefixo: 'SRV', nome: 'Contrato / subscrição', rotulo: 'Fornecedor',
+      folha: 'SERVICOS', prefixo: 'SRV', nome: 'Mensalidade / subscrição', rotulo: 'Nome',
+      refs: [{ tabela: 'SERV_PRECOS', campo: 'ServicoID', rotulo: 'Alterações de preço' }],
       campos: [
-        { n: 'Servico', l: 'Serviço', t: 'opcoes', req: 1, lista: 1,
-          opcoes: ['Luz', 'Gás', 'Água', 'Internet / TV', 'Telemóvel', 'Streaming', 'Ginásio', 'Outro'] },
-        { n: 'Fornecedor', l: 'Fornecedor', t: 'texto', req: 1, lista: 1 },
+        { n: 'Nome', l: 'Nome', t: 'texto', req: 1, lista: 1, ph: 'Ex: Mensalidade do lar, Netflix' },
+        { n: 'Servico', l: 'Tipo', t: 'opcoes', req: 1, lista: 1,
+          opcoes: ['Lar / cuidados', 'Saúde', 'Luz', 'Gás', 'Água', 'Internet / TV', 'Telemóvel', 'Streaming', 'Ginásio', 'Seguro', 'Escola', 'Outro'] },
+        { n: 'EntidadeID', l: 'Pago a', t: 'ref', tabela: 'PERFIS', filtro: { Tipo: ['Entidade'] }, criar: { Tipo: 'Entidade' }, req: 1, lista: 1,
+          ph: 'Ex: Lar Solar São Miguel, Netflix', ajuda: 'Escolhe da lista ou escreve um nome novo (fica criado).' },
+        { n: 'Fornecedor', l: 'Fornecedor (antigo)', t: 'texto', oculto: 1 },
+        { n: 'Valor', l: 'Valor de cada prestação (€)', t: 'euro', req: 1, lista: 1,
+          ajuda: 'Valor inicial. Aumentos registam-se em "Alterações de preço" e contam a partir da data que indicares.' },
+        { n: 'Periodicidade', l: 'Periodicidade', t: 'opcoes', req: 1, padrao: 'Mensal', lista: 1, opcoes: ['Mensal', 'Bimestral', 'Trimestral', 'Semestral', 'Anual'] },
+        { n: 'DiaPagamento', l: 'Dia de pagamento', t: 'numero', padrao: 1, ajuda: 'Dia do mês em que a prestação vence (1 a 31).' },
+        { n: 'Inicio', l: 'Primeira prestação', t: 'data', req: 1, ajuda: 'Data da primeira prestação. As seguintes contam a partir daqui.' },
+        { n: 'Fim', l: 'Data de término', t: 'data', ajuda: 'Vazio = sem fim. Não há prestações depois desta data.' },
+        { n: 'DebitoDireto', l: 'Débito direto', t: 'opcoes', opcoes: ['Não', 'Sim'], padrao: 'Não', lista: 1,
+          ajuda: 'Sim = conta como paga sozinha no dia. Não = registas o pagamento (ex.: transferência para o lar).' },
         { n: 'ImovelID', l: 'Imóvel', t: 'ref', tabela: 'BENS', filtro: { Tipo: ['Imóvel'] } },
-        { n: 'Valor', l: 'Valor (€)', t: 'euro', lista: 1 },
-        { n: 'Periodicidade', l: 'Periodicidade', t: 'opcoes', opcoes: ['Mensal', 'Bimestral', 'Trimestral', 'Anual'] },
-        { n: 'FimFidelizacao', l: 'Fim da fidelização', t: 'data', lista: 1 },
+        { n: 'FimFidelizacao', l: 'Fim da fidelização', t: 'data' },
         { n: 'NumeroCliente', l: 'Nº de cliente', t: 'texto', mono: 1 },
         { n: 'Contrato', l: 'Contrato (PDF)', t: 'ficheiro' },
         { n: 'Notas', l: 'Notas', t: 'texto' }
       ],
-      alertas: [{ campo: 'FimFidelizacao', texto: 'Fim da fidelização: {Servico} ({Fornecedor})' }]
+      alertas: [{ campo: 'FimFidelizacao', texto: 'Fim da fidelização: {Nome}' }]
+    },
+    SERV_PRECOS: {
+      folha: 'SERV_PRECOS', prefixo: 'SPR', nome: 'Alteração de preço', rotulo: 'Desde',
+      pai: { tabela: 'SERVICOS', campo: 'ServicoID' },
+      campos: [
+        { n: 'ServicoID', l: 'Mensalidade', t: 'ref', tabela: 'SERVICOS', req: 1, lista: 1 },
+        { n: 'Desde', l: 'A partir de', t: 'data', req: 1, lista: 1, ajuda: 'As prestações com vencimento nesta data ou depois passam a ter o valor novo.' },
+        { n: 'Valor', l: 'Valor novo (€)', t: 'euro', req: 1, lista: 1 },
+        { n: 'Motivo', l: 'Motivo', t: 'texto', lista: 1, ph: 'Ex: Atualização anual' }
+      ]
     },
 
     /* ---------------- Arrendamentos ---------------- */
@@ -641,7 +667,8 @@ var Motor = (function () {
 
   /* Tabelas que cada módulo usa além das do menu (vistas próprias) */
   var EXTRA = {
-    despesas: ['DESP_CONTAS', 'DESP_PAGAMENTOS', 'DESP_DESPESAS', 'DESP_REEMBOLSOS'],
+    despesas: ['DESP_CONTAS', 'DESP_PAGAMENTOS', 'DESP_DESPESAS', 'DESP_REEMBOLSOS', 'SERVICOS', 'SERV_PRECOS'],
+    servicos: ['SERVICOS', 'SERV_PRECOS', 'DESP_PAGAMENTOS'],
     arrendamentos: ['ARR_CONTRATOS', 'ARR_RENDAS', 'ARR_ENCARGOS', 'ARR_RECEBIMENTOS', 'ARR_AJUSTES', 'ARR_ACORDOS', 'ARR_DESPESAS', 'BENS'],
     admin: ['MEMBROS', 'PERFIS'],
     automovel: ['BENS'], casa: ['BENS'], animais: ['BENS'],
@@ -657,6 +684,7 @@ var Motor = (function () {
     return ['ID', 'DonoID'].concat(tab(nome).campos.map(function (c) { return c.n; })).concat(AUDIT);
   }
   function r2(x) { return Math.round((Number(x) || 0) * 100) / 100; }
+  function nivelPorDias(d) { return d < 0 ? 'vermelho' : (d <= 7 ? 'amarelo' : 'azul'); }
   function pad(n) { return (n < 10 ? '0' : '') + n; }
   function isoData(d) { return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
   function isoHora(d) { return isoData(d) + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes()); }
@@ -1047,6 +1075,7 @@ var Motor = (function () {
         var v = novo[c.n], antes = atual ? atual[c.n] : '';
         if (v === '' || v == null || String(v) === String(antes == null ? '' : antes) || ctx.global) return;
         if (c.t === 'ref' && !nivelDe(ctx, c.tabela, porId(ctx, c.tabela, v))) erro('Valor inválido em "' + c.l + '".');
+        if (c.t === 'prestacao' && (!/^[^|]+\|\d{4}-\d{2}$/.test(String(v)) || !nivelDe(ctx, 'SERVICOS', porId(ctx, 'SERVICOS', String(v).split('|')[0])))) erro('Prestação inválida.');
         if (c.t === 'ficheiro' && ctx.validarFicheiro && !ctx.validarFicheiro(String(v).split('|')[0])) erro('Ficheiro inválido em "' + c.l + '". Envia-o de novo.');
       });
       novo.ID = atual ? atual.ID : (entrada.ID || gerarId(tt.prefixo));
@@ -1243,6 +1272,29 @@ var Motor = (function () {
         });
       });
     }
+    // 3b. mensalidades: todas as prestações por pagar (no calendário) + em atraso + aumentos
+    if (pode('servicos')) {
+      var srvs = visiveis(ctx, 'SERVICOS'), prc = visiveis(ctx, 'SERV_PRECOS'), hj = isoData(ctx.agora);
+      var deIso = isoData(new Date(ctx.agora.getTime() + de * 864e5)), ateIso = isoData(new Date(ctx.agora.getTime() + ate * 864e5));
+      var est = estadoPrestacoes(srvs, prc, visiveis(ctx, 'DESP_PAGAMENTOS'), '', ateIso, hj);
+      var euros = function (v) { return r2(v).toFixed(2).replace('.', ',') + ' €'; };
+      est.filter(function (x) { return x.data >= deIso && x.estado !== 'paga' && !(x.estado === 'debito' && x.data < hj); }).forEach(function (x) {
+        var dias = diasEntre(hj, x.data);
+        out.push({ data: x.data, dias: dias, nivel: x.estado === 'atraso' ? 'vermelho' : nivelPorDias(dias),
+          titulo: (x.estado === 'atraso' ? 'Em atraso: ' : '') + x.Nome + ' — ' + euros(x.valor) + (x.debito ? ' (débito direto)' : ''),
+          detalhe: rotuloDe(ctx, 'PERFIS', porId(ctx, 'PERFIS', x.EntidadeID)) + (x.anterior != null && x.valor > x.anterior + 0.01 ? ' · aumento de ' + euros(x.anterior) + ' para ' + euros(x.valor) : ''),
+          modulo: 'servicos', vista: 'prestacoes', tabela: 'SERVICOS', id: x.ServicoID });
+      });
+      var velhas = est.filter(function (x) { return x.data < deIso && x.estado === 'atraso'; });
+      if (velhas.length) out.push({ data: '', dias: null, nivel: 'vermelho', titulo: velhas.length + ' prestação(ões) em atraso há mais tempo',
+        detalhe: euros(velhas.reduce(function (s, x) { return s + x.valor; }, 0)) + ' por pagar', modulo: 'servicos', vista: 'prestacoes' });
+      prc.filter(function (p) { return p.Desde >= deIso && p.Desde <= ateIso; }).forEach(function (p) {
+        var srv = porId(ctx, 'SERVICOS', p.ServicoID); if (!srv) return;
+        var dias = diasEntre(hj, p.Desde);
+        out.push({ data: p.Desde, dias: dias, nivel: nivelPorDias(dias), titulo: 'Aumento: ' + srv.Nome + ' passa a ' + euros(p.Valor),
+          detalhe: p.Motivo || '', modulo: 'servicos', vista: 'prestacoes', tabela: 'SERV_PRECOS', id: p.ID });
+      });
+    }
     // 4. despesas de pessoa: faturas em falta e reembolsos pendentes (sem data)
     if (pode('despesas') && de <= 0) {
       var desp = visiveis(ctx, 'DESP_DESPESAS'), reemb = visiveis(ctx, 'DESP_REEMBOLSOS');
@@ -1324,6 +1376,53 @@ var Motor = (function () {
       if (semRegisto > 0.01) out.push({ Descricao: e.itens.length ? p.Descricao + ' (parte sem fatura)' : p.Descricao, Valor: semRegisto, PagamentoID: p.ID, DespesaID: '', DonoID: p.DonoID });
     });
     return out;
+  }
+
+  /* ======================= mensalidades: prestações previstas =======================
+     Calculadas (não se gravam): cada mensalidade gera uma prestação por período, com o valor
+     em vigor nessa data (Valor inicial ou a última "alteração de preço" até lá). */
+  var PASSO = { Mensal: 1, Bimestral: 2, Trimestral: 3, Semestral: 6, Anual: 12 };
+  function valorEm(srv, precos, data) {
+    var v = Number(srv.Valor || 0), desde = '';
+    precos.forEach(function (p) { if (p.ServicoID === srv.ID && p.Desde && p.Desde <= data && p.Desde >= desde) { desde = p.Desde; v = Number(p.Valor || 0); } });
+    return r2(v);
+  }
+  function prestacoes(srv, precos, de, ate) {
+    var out = [], ini = srv.Inicio || String(srv.CriadoEm || '').slice(0, 10);
+    if (!ini || srv.Arquivado === 'Sim') return out;
+    var passo = PASSO[srv.Periodicidade] || 1, dia = Math.min(31, Math.max(1, Number(srv.DiaPagamento) || Number(ini.slice(8, 10)) || 1));
+    for (var i = 0, mes = mesDe(ini); i < 600; i++, mes = addMeses(mes, passo)) {
+      var ud = ultimoDia(mes), data = mes + '-' + pad(Math.min(dia, Number(ud.slice(8, 10))));
+      if (i === 0 && data < ini) data = ini;
+      if (srv.Fim && data > srv.Fim) break;
+      if (ate && data > ate) break;
+      if (de && data < de) continue;
+      var anterior = i ? valorEm(srv, precos, addMeses(mes, -passo) + '-' + pad(Math.min(dia, 28))) : null;
+      out.push({ chave: srv.ID + '|' + mes, ServicoID: srv.ID, Periodo: mes, data: data, valor: valorEm(srv, precos, data), anterior: anterior, DonoID: srv.DonoID });
+    }
+    return out;
+  }
+  /** Estado de cada prestação: paga (por ligação, por débito direto ou por um pagamento do mesmo mês à mesma entidade), em atraso ou prevista. */
+  function estadoPrestacoes(servicos, precos, pagamentos, de, ate, hojeIso) {
+    var lig = {}, usados = {};
+    pagamentos.forEach(function (p) { if (p.Prestacao) { lig[p.Prestacao] = p; usados[p.ID] = 1; } });
+    var lista = [];
+    servicos.forEach(function (srv) { lista = lista.concat(prestacoes(srv, precos, de, ate).map(function (x) { x.srv = srv; return x; })); });
+    lista.sort(function (a, b) { return a.data < b.data ? -1 : 1; });
+    lista.forEach(function (x) {
+      var srv = x.srv;
+      if (lig[x.chave]) { x.estado = 'paga'; x.pagamento = lig[x.chave]; }
+      else if (srv.DebitoDireto === 'Sim' && x.data <= hojeIso) x.estado = 'debito';
+      else {
+        // ligação automática: pagamento não ligado, da mesma pessoa e entidade, no mesmo mês, com valor ≥ prestação
+        var cand = pagamentos.filter(function (p) { return !usados[p.ID] && p.DonoID === srv.DonoID && p.EntidadeID && p.EntidadeID === srv.EntidadeID && mesDe(p.Data) === x.Periodo && Number(p.Valor || 0) >= x.valor - 0.01; })
+          .sort(function (a, b) { return Number(b.Valor) - Number(a.Valor); })[0];
+        if (cand) { x.estado = 'paga'; x.pagamento = cand; x.automatica = true; usados[cand.ID] = 1; }
+        else x.estado = x.data < hojeIso ? 'atraso' : 'prevista';
+      }
+      delete x.srv; x.Nome = srv.Nome; x.EntidadeID = srv.EntidadeID; x.debito = srv.DebitoDireto === 'Sim';
+    });
+    return lista;
   }
 
   /* ======================= calendário (.ics) =======================
@@ -1409,7 +1508,8 @@ var Motor = (function () {
     registarAcao: function (chave, def) { ACOES[chave] = def; },
     definirAleatorio: function (fn) { ALEATORIO = fn; },
     util: { r2: r2, addMeses: addMeses, difMeses: difMeses, diasEntre: diasEntre, isoData: isoData, mesDe: mesDe, ultimoDia: ultimoDia, mediana: mediana, ativo: ativo, visivelSe: visivelSe, passaFiltro: passaFiltro,
-      estadoPagamento: estadoPagamento, faturasEmFalta: faturasEmFalta }
+      estadoPagamento: estadoPagamento, faturasEmFalta: faturasEmFalta,
+      prestacoes: prestacoes, estadoPrestacoes: estadoPrestacoes, valorEm: valorEm }
   };
 })();
 
@@ -1766,6 +1866,8 @@ const HUB = {
       const req = c.req ? 'data-req="1"' : '';
       if (c.t === 'opcoes') {
         input = `<select name="${c.n}" class="${cls}" ${dis} onchange="HUB.formSe()">${c.req ? '' : '<option value=""></option>'}${(c.opcoes || []).map(o => { const ov = typeof o === 'object' ? o.v : o, ol = typeof o === 'object' ? o.l : o; return `<option value="${esc(ov)}" ${String(v) === String(ov) ? 'selected' : ''}>${esc(ol)}</option>`; }).join('')}</select>`;
+      } else if (c.t === 'prestacao') {
+        input = `<select name="${c.n}" data-prestacao="1" data-atual="${esc(v)}" class="${cls}" ${dis} onchange="HUB.escolherPrestacao(this)"></select>`;
       } else if (c.t === 'ref' && c.criar) {
         const rows = this.linhas(c.tabela).filter(r => r.Arquivado !== 'Sim' && Motor.util.passaFiltro(r, c.filtro))
           .sort((a, b) => String(a.Nome).localeCompare(String(b.Nome), 'pt'));
@@ -1819,9 +1921,32 @@ const HUB = {
     $('modal').classList.remove('hidden'); $('modal').classList.add('flex');
   },
   /** Ligações entre campos: dica de "entidade nova", e contas filtradas pela entidade (e vice-versa). */
+  /** Opções de "Paga a prestação": prestações por pagar da pessoa do formulário (6 meses para trás, 2 para a frente). */
+  opcoesPrestacao(sel) {
+    const f = $('form-reg'), dono = (f.querySelector('[name="DonoID"]') || {}).value || '', atual = sel.value || sel.dataset.atual || '';
+    const de = Motor.util.addMeses(hoje().slice(0, 7), -6) + '-01', ate = Motor.util.ultimoDia(Motor.util.addMeses(hoje().slice(0, 7), 2));
+    const srvs = this.linhas('SERVICOS').filter(x => x.Arquivado !== 'Sim' && (!dono || x.DonoID === dono));
+    const pags = this.linhas('DESP_PAGAMENTOS').filter(p => !this._form.id || p.ID !== this._form.id);
+    const lista = Motor.util.estadoPrestacoes(srvs, this.linhas('SERV_PRECOS'), pags, de, ate, hoje())
+      .filter(x => x.chave === atual || (x.estado !== 'paga' && x.estado !== 'debito'));
+    const rotulo = x => `${x.Nome} — ${fmtMes(x.Periodo)} · ${fmtEur(x.valor)}${x.estado === 'atraso' ? ' (em atraso)' : ''}`;
+    sel.innerHTML = `<option value="">${srvs.length ? '— nenhuma (só extras) —' : '— esta pessoa não tem mensalidades —'}</option>` + lista.map(x =>
+      `<option value="${esc(x.chave)}" data-ent="${esc(x.EntidadeID || '')}" data-valor="${x.valor}" data-nome="${esc(x.Nome + ' ' + fmtMes(x.Periodo))}" ${x.chave === atual ? 'selected' : ''}>${esc(rotulo(x))}</option>`).join('');
+    if (atual && !lista.some(x => x.chave === atual)) sel.insertAdjacentHTML('beforeend', `<option value="${esc(atual)}" selected>${esc(atual)}</option>`);
+    sel.dataset.dono = dono;
+  },
+  escolherPrestacao(sel) {
+    const f = $('form-reg'), op = sel.selectedOptions[0]; if (!op || !op.value) return;
+    const nome = f.querySelector('[name="EntidadeID__nome"]'), valor = f.querySelector('[name="Valor"]'), desc = f.querySelector('[name="Descricao"]');
+    if (nome && op.dataset.ent && !nome.value.trim()) nome.value = this.rot('PERFIS', op.dataset.ent);
+    if (valor && !valor.value.trim()) { valor.value = String(op.dataset.valor).replace('.', ','); valor.dispatchEvent(new Event('input', { bubbles: true })); }
+    if (desc && !desc.value.trim()) desc.value = op.dataset.nome;
+    this.formLigacoes(nome);
+  },
   formLigacoes(origem) {
     const f = $('form-reg'); if (!f || !this._form) return;
     const tt = SCHEMA.tabelas[this._form.tabela];
+    f.querySelectorAll('select[data-prestacao]').forEach(sel => { if (sel.dataset.dono !== ((f.querySelector('[name="DonoID"]') || {}).value || '')) this.opcoesPrestacao(sel); });
     // conta escolhida → preenche a entidade
     if (origem && origem.dataset && origem.dataset.depende) {
       const op = origem.selectedOptions[0], comboNome = f.querySelector(`[name="${origem.dataset.depende}__nome"]`);
@@ -2209,6 +2334,62 @@ const DESP = {
     return out.join('');
   }
 };
+/* ======================= Mensalidades: prestações ======================= */
+VISTAS['servicos.prestacoes'] = {
+  mes: '',
+  acoes: () => UI.botao('+ Mensalidade', "HUB.form({mod:'servicos',tabela:'SERVICOS',pre:{Inicio:hoje()}})"),
+  render(el, c) {
+    const db = c.db, hj = hoje(), mes = this.mes || hj.slice(0, 7);
+    const srvs = (db.SERVICOS || []).filter(x => x.Arquivado !== 'Sim'), precos = db.SERV_PRECOS || [], pags = db.DESP_PAGAMENTOS || [];
+    const todas = Motor.util.estadoPrestacoes(srvs, precos, pags, '', Motor.util.ultimoDia(Motor.util.addMeses(hj.slice(0, 7), 12)), hj);
+    const doMes = todas.filter(x => x.Periodo === mes);
+    const atraso = todas.filter(x => x.estado === 'atraso');
+    const soma = l => l.reduce((s, x) => s + x.valor, 0);
+    const pagas = doMes.filter(x => x.estado === 'paga' || x.estado === 'debito');
+    const proxAum = precos.filter(p => p.Desde >= hj).sort((a, b) => a.Desde < b.Desde ? -1 : 1);
+    const EST = { paga: ['Paga', 'bg-emerald-100 text-emerald-800 border-emerald-300'], debito: ['Débito direto', 'bg-emerald-50 text-emerald-700 border-emerald-200'],
+      atraso: ['Em atraso', 'bg-red-100 text-red-800 border-red-300'], prevista: ['Prevista', 'bg-slate-100 text-slate-700 border-slate-300'] };
+    const srvDe = x => srvs.find(s => s.ID === x.ServicoID) || {};
+    const linha = x => {
+      const srv = srvDe(x), e = EST[x.estado], aum = x.anterior != null && x.valor > x.anterior + 0.01;
+      const pagar = (x.estado === 'atraso' || x.estado === 'prevista') && PODE(srv._nivel)
+        ? `<button onclick="VISTAS['servicos.prestacoes'].pagar('${esc(x.chave)}')" class="text-xs font-semibold bg-blue-600 hover:bg-blue-700 text-white px-3 py-2 rounded-lg whitespace-nowrap">Registar pagamento</button>` : '';
+      return `<div class="flex flex-wrap items-center gap-3 p-3 border-b border-slate-100 last:border-0">
+        <div class="w-12 text-center"><div class="text-lg font-bold leading-none">${x.data.slice(8, 10)}</div><div class="text-[10px] uppercase text-slate-500">${MESES[Number(x.data.slice(5, 7)) - 1]}</div></div>
+        <div class="flex-1 min-w-[10rem]"><div class="font-semibold">${UI.de({ de: srv.DonoID && srv.DonoID !== HUB.user?.perfilID ? HUB.rot('PERFIS', srv.DonoID) : '', deTipo: '' })}${esc(x.Nome)}</div>
+          <div class="text-xs text-slate-500">${esc(HUB.rot('PERFIS', x.EntidadeID))}${x.pagamento ? ` · pago a ${fmtData(x.pagamento.Data)} (${fmtEur(x.pagamento.Valor)})${x.automatica ? ' — associado pelo mês' : ''}` : ''}</div></div>
+        <div class="text-right"><div class="font-bold">${fmtEur(x.valor)}</div>${aum ? `<div class="text-[11px] text-amber-700 font-semibold">▲ era ${fmtEur(x.anterior)}</div>` : ''}</div>
+        <span class="text-xs font-bold px-2.5 py-1 rounded-full border ${e[1]}">${e[0]}</span>${pagar}</div>`;
+    };
+    const mudar = n => `VISTAS['servicos.prestacoes'].mes='${Motor.util.addMeses(mes, n)}';HUB.refrescar()`;
+    el.innerHTML = `<div class="space-y-6">
+      ${srvs.length ? '' : UI.dica('Cria uma mensalidade (lar, Netflix, ginásio…) com o valor, a periodicidade e a primeira prestação. O Hub calcula as prestações seguintes, os aumentos e o que está em atraso.')}
+      <div class="flex items-center gap-2"><button onclick="${mudar(-1)}" class="px-3 py-2 border border-slate-300 rounded-lg bg-white hover:bg-slate-50">‹</button>
+        <div class="text-lg font-bold min-w-[10rem] text-center capitalize">${fmtMes(mes)}</div>
+        <button onclick="${mudar(1)}" class="px-3 py-2 border border-slate-300 rounded-lg bg-white hover:bg-slate-50">›</button>
+        ${mes !== hj.slice(0, 7) ? `<button onclick="VISTAS['servicos.prestacoes'].mes='';HUB.refrescar()" class="text-xs text-blue-600 hover:underline ml-2">voltar a este mês</button>` : ''}</div>
+      <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">${UI.kpi('Total do mês', fmtEur(soma(doMes)))}${UI.kpi('Pago', fmtEur(soma(pagas)), 'emerald')}${UI.kpi('Por pagar', fmtEur(soma(doMes) - soma(pagas)), 'blue')}${UI.kpi('Em atraso (tudo)', fmtEur(soma(atraso)), atraso.length ? 'red' : '')}</div>
+      ${atraso.length ? UI.painel('Em atraso', 'red', `<div>${atraso.map(linha).join('')}</div>`) : ''}
+      ${UI.painel('Prestações de ' + fmtMes(mes), 'blue', doMes.length ? `<div>${doMes.map(linha).join('')}</div>` : UI.vazio('Nenhuma prestação neste mês.'))}
+      ${proxAum.length ? UI.painel('Próximos aumentos', 'amber', proxAum.map(p => { const s = srvs.find(x => x.ID === p.ServicoID); if (!s) return '';
+        const antes = Motor.util.valorEm(s, precos.filter(x => x.ID !== p.ID), p.Desde);
+        return `<div class="p-3 bg-amber-50 border border-amber-200 rounded-lg text-amber-900 flex justify-between gap-2"><div><strong>${esc(s.Nome)}</strong> a partir de ${fmtData(p.Desde)}: ${fmtEur(antes)} → <strong>${fmtEur(p.Valor)}</strong>${p.Motivo ? `<div class="text-xs">${esc(p.Motivo)}</div>` : ''}</div>${HUB.botoesLinha('servicos', 'SERV_PRECOS', p)}</div>`; }).join('')) : ''}
+      ${srvs.length ? UI.painel('Mensalidades', 'slate', srvs.map(s => `<div class="flex flex-wrap items-center justify-between gap-2 p-2.5 border-b border-slate-100 last:border-0"><div>
+          <div class="font-semibold">${esc(s.Nome)} <span class="text-xs text-slate-500 font-normal">· ${esc(HUB.rot('PERFIS', s.EntidadeID))} · ${esc(s.Periodicidade || 'Mensal')}${s.DebitoDireto === 'Sim' ? ' · débito direto' : ''}</span></div>
+          <div class="text-xs text-slate-500">Atual ${fmtEur(Motor.util.valorEm(s, precos, hj))} · desde ${fmtData(s.Inicio)}${s.Fim ? ' · termina a ' + fmtData(s.Fim) : ' · sem fim'}</div></div>
+          <div class="flex items-center gap-2">${PODE(s._nivel) ? `<button onclick="HUB.form({mod:'servicos',tabela:'SERV_PRECOS',pre:{ServicoID:'${s.ID}'}})" class="text-xs font-semibold text-amber-700 hover:underline">+ Aumento</button>` : ''}${HUB.botoesLinha('servicos', 'SERVICOS', s)}</div></div>`).join('')) : ''}
+    </div>`;
+  },
+  async pagar(chave) {
+    const [sid, mes] = chave.split('|'), db = HUB.db.servicos, srv = (db.SERVICOS || []).find(x => x.ID === sid);
+    const x = Motor.util.prestacoes(srv, db.SERV_PRECOS || [], mes + '-01', Motor.util.ultimoDia(mes))[0];
+    await HUB.comLoader(() => HUB.carregar('despesas'));
+    DESP.pessoa = srv.DonoID;
+    DESP.novoPagamento({ DonoID: srv.DonoID, EntidadeID: srv.EntidadeID, Prestacao: chave, Valor: x ? x.valor : srv.Valor, Descricao: srv.Nome + ' ' + fmtMes(mes) });
+    const v0 = document.querySelector('#form-reg [name="F0_Descricao"]'); if (v0) v0.value = srv.Nome + ' ' + fmtMes(mes);
+  }
+};
+
 VISTAS['despesas.resumo'] = {
   acoes: () => DESP.acoes('resumo'),
   render(el, c) {
@@ -2634,7 +2815,8 @@ const DEMO = {
     g(P, 'automovel', 'MANUTENCOES', { ViaturaID: clio, Data: addD(-120), Km: 98500, Descricao: 'Revisão + óleo', Oficina: 'Oficina Exemplo', Valor: 210, ProximaData: addD(240) });
     g(P, 'casa', 'CASA_TAREFAS', { ImovelID: casa, Tarefa: 'Revisão da caldeira', Ultima: addD(-360), Periodicidade: 'Anual', Responsavel: 'Técnico X' });
     g(P, 'casa', 'GARANTIAS', { Equipamento: 'Máquina de lavar', ImovelID: casa, Loja: 'Loja Exemplo', DataCompra: addD(-710), FimGarantia: addD(20), Valor: 449 });
-    g(P, 'servicos', 'SERVICOS', { Servico: 'Internet / TV', Fornecedor: 'Operador Exemplo', ImovelID: casa, Valor: 49.99, Periodicidade: 'Mensal', FimFidelizacao: addD(3) });
+    g(P, 'servicos', 'SERVICOS', { Nome: 'Internet e TV da casa', Servico: 'Internet / TV', EntidadeID__novo: 'Operador Exemplo', ImovelID: casa, Valor: 49.99, Periodicidade: 'Mensal', DiaPagamento: 8, Inicio: M(-3) + '-08', DebitoDireto: 'Sim', FimFidelizacao: addD(3) });
+    g(P, 'servicos', 'SERVICOS', { Nome: 'Netflix', Servico: 'Streaming', EntidadeID__novo: 'Netflix', Valor: 13.99, Periodicidade: 'Mensal', DiaPagamento: 15, Inicio: M(-8) + '-15', DebitoDireto: 'Sim' });
     g(P, 'saude', 'SAUDE', { DonoID: avo, Tipo: 'Consulta', Data: addD(-90), Descricao: 'Cardiologia', Profissional: 'Dr. Exemplo', Proxima: addD(2) });
     g(P, 'animais', 'ANI_CUIDADOS', { AnimalID: bobi, Tipo: 'Vacina', Data: addD(-353), Veterinario: 'Clínica Exemplo', Descricao: 'Raiva', Proxima: addD(12) });
     g(P, 'documentos', 'DOCS', { Tipo: 'Cartão de cidadão', Validade: addD(38) });
@@ -2654,6 +2836,9 @@ const DEMO = {
       else if (i === -3) g(P, 'despesas', 'DESP_REEMBOLSOS', { DespesaID: f, EntidadeID: adse, DataPedido: m + '-25', ValorPedido: 100, Estado: 'Recusado', Notas: 'Falta prescrição' });
       else if (i === -2) g(P, 'despesas', 'DESP_REEMBOLSOS', { DespesaID: f, EntidadeID: adse, DataPedido: m + '-25', ValorPedido: 100 });
     }
+    // mensalidade do lar: paga pelos pagamentos acima (associados pelo mês); aumento no próximo mês
+    const srvLar = g(P, 'servicos', 'SERVICOS', { DonoID: avo, Nome: 'Mensalidade do lar', Servico: 'Lar / cuidados', EntidadeID__novo: 'Lar Exemplo', Valor: 1675, Periodicidade: 'Mensal', DiaPagamento: 5, Inicio: M(-5) + '-05', DebitoDireto: 'Não' });
+    g(P, 'servicos', 'SERV_PRECOS', { ServicoID: srvLar, Desde: M(1) + '-01', Valor: 1750, Motivo: 'Atualização anual' });
     const farm = g(P, 'despesas', 'DESP_PAGAMENTOS', { DonoID: avo, Data: M(-2) + '-12', Valor: 42.3, EntidadeID__novo: 'Farmácia Exemplo', Descricao: 'Farmácia' });
     g(P, 'despesas', 'DESP_DESPESAS', { DonoID: avo, NumFatura: 'FT 887', DataFatura: M(-2) + '-10', Descricao: 'Farmácia', Categoria: 'Saúde/Outro', Valor: 45.3, PagamentoID: farm, ElegivelReembolso: 'Sim' });
     // arrendamento fictício: 14 meses
