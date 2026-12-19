@@ -1545,6 +1545,17 @@ function toast(msg, tipo = 'ok') {
 }
 
 const UI = {
+  /** Campo de data sempre em dd/mm/aaaa (o calendário do sistema pode estar em inglês); guarda aaaa-mm-dd num campo escondido. */
+  campoData: (nome, iso, cls, extra = '') => {
+    const dmy = /^\d{4}-\d{2}-\d{2}$/.test(iso || '') ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}` : '';
+    return `<div class="relative" data-campo-data>
+      <input type="hidden" name="${nome}" value="${esc(iso || '')}">
+      <input type="text" name="${nome}__dmy" inputmode="numeric" autocomplete="off" placeholder="dd/mm/aaaa" maxlength="10" value="${dmy}"
+        oninput="DATAS.escrita(this)" onblur="DATAS.sair(this)" class="${cls} pr-10" ${extra}>
+      <button type="button" tabindex="-1" title="Abrir calendário" onclick="DATAS.calendario(this)" class="absolute right-1 top-1/2 -translate-y-1/2 px-2 py-1 text-base leading-none hover:bg-slate-100 rounded" ${extra}>📅</button>
+      <input type="date" tabindex="-1" aria-hidden="true" value="${esc(iso || '')}" onchange="DATAS.escolhida(this)" style="position:absolute;right:0;bottom:0;width:1px;height:1px;opacity:0;pointer-events:none">
+    </div>`;
+  },
   kpi: (label, valor, cor) => `<div class="bg-white p-4 rounded-xl border border-slate-200"><div class="text-xs ${cor ? `text-${cor}-600` : 'text-slate-500'}">${esc(label)}</div><div class="text-2xl font-bold mt-1 ${cor ? `text-${cor}-700` : ''}">${valor}</div></div>`,
   painel: (titulo, cor, corpo) => `<div class="bg-white p-5 rounded-xl border border-slate-200 shadow-sm"><h2 class="font-bold text-slate-800 mb-3 flex items-center gap-2"><span class="w-2.5 h-2.5 rounded-full bg-${cor}-500"></span>${esc(titulo)}</h2><div class="space-y-2 text-sm">${corpo}</div></div>`,
   vazio: txt => `<p class="text-slate-400 text-sm">${esc(txt)}</p>`,
@@ -1554,6 +1565,44 @@ const UI = {
   /** Etiqueta "de quem é" num prazo de outro perfil (pessoa gerida ou outro utilizador). */
   de: a => a.de ? `<span class="inline-block mr-1.5 px-1.5 py-0.5 rounded text-[10px] font-semibold align-middle ${a.deTipo === 'Utilizador' ? 'bg-indigo-100 text-indigo-700' : 'bg-teal-100 text-teal-700'}" title="${esc((a.deTipo || '') + (a.acesso === 'ver' ? ' · só ver' : ''))}">${esc(a.de)}</span>` : '',
   dica: html => `<div class="bg-blue-50 border border-blue-200 p-4 rounded-xl text-sm text-blue-900">${html}</div>`
+};
+
+/* ======================= datas em dd/mm/aaaa ======================= */
+const DATAS = {
+  ler(txt) {
+    const t = String(txt || '').trim(); if (!t) return '';
+    let m = t.match(/^(\d{1,2})[\/.\- ](\d{1,2})[\/.\- ](\d{2}|\d{4})$/) || t.match(/^(\d{2})(\d{2})(\d{4})$/);
+    if (!m) return null;
+    const d = +m[1], mes = +m[2], a = m[3].length === 2 ? 2000 + +m[3] : +m[3];
+    const dt = new Date(Date.UTC(a, mes - 1, d));
+    if (dt.getUTCFullYear() !== a || dt.getUTCMonth() !== mes - 1 || dt.getUTCDate() !== d) return null;
+    return `${a}-${String(mes).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+  },
+  caixa: el => el.closest('[data-campo-data]'),
+  escrita(el) {
+    // barras automáticas: 25122026 → 25/12/2026
+    const partes = el.value.split('/'), so = el.value.replace(/[^\d]/g, '');
+    const certinho = partes.every(x => /^\d*$/.test(x)) && partes.slice(0, -1).every(x => x.length === 2) && partes.length <= 3;
+    if (certinho && so.length > 2) el.value = so.slice(0, 2) + '/' + so.slice(2, 4) + (so.length > 4 ? '/' + so.slice(4, 8) : '');
+    const iso = this.ler(el.value), c = this.caixa(el);
+    c.querySelector('input[type=hidden]').value = iso || '';
+    if (iso) { c.querySelector('input[type=date]').value = iso; this.marcar(el, false); }
+  },
+  sair(el) { this.marcar(el, el.value.trim() !== '' && !this.ler(el.value)); },
+  marcar(el, mal) {
+    el.dataset.invalida = mal ? '1' : '';
+    el.classList.toggle('border-red-500', mal); el.classList.toggle('bg-red-50', mal);
+  },
+  calendario(btn) { const d = this.caixa(btn).querySelector('input[type=date]'); try { d.showPicker(); } catch (e) { d.focus(); d.click(); } },
+  escolhida(dt) {
+    const c = this.caixa(dt), iso = dt.value;
+    c.querySelector('input[type=hidden]').value = iso;
+    const txt = c.querySelector('input[type=text]');
+    txt.value = iso ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}` : '';
+    this.marcar(txt, false);
+    txt.dispatchEvent(new Event('change', { bubbles: true }));
+  },
+  invalidas(form) { return [...form.querySelectorAll('[data-campo-data] input[type=text]')].filter(i => i.value.trim() && !this.ler(i.value)); }
 };
 
 /* ======================= cópia local (abre logo, atualiza por trás) ======================= */
@@ -1892,9 +1941,10 @@ const HUB = {
           ${so_ver ? '' : `<label class="text-xs bg-slate-100 hover:bg-slate-200 px-2.5 py-1.5 rounded-lg cursor-pointer">Escolher ficheiro<input type="file" class="hidden" accept=".pdf,image/*" onchange="HUB.enviarFicheiro(this,'${c.n}')"></label>`}
           ${nome ? `<button type="button" onclick="HUB.limparFicheiro('${c.n}')" class="text-xs text-red-500 ${so_ver ? 'hidden' : ''}">remover</button>` : ''}</div>`;
       } else {
-        const tipo = { data: 'date', mes: 'month', email: 'email', telefone: 'tel', numero: 'number' }[c.t] || 'text';
+        const tipo = { mes: 'month', email: 'email', telefone: 'tel', numero: 'number' }[c.t] || 'text';
         if (c.t === 'euro' && v !== '') v = String(v).replace('.', ',');
-        input = `<input name="${c.n}" type="${tipo}" ${c.t === 'euro' ? 'inputmode="decimal"' : ''} ${c.t === 'numero' ? 'step="any"' : ''} ${c.t === 'mes' ? 'placeholder="aaaa-mm"' : ''} value="${esc(v)}" ${c.ph ? `placeholder="${esc(c.ph)}"` : ''} class="${cls} ${c.mono ? 'font-mono' : ''}" ${dis}>`;
+        if (c.t === 'data') input = UI.campoData(c.n, v, `${cls}`, dis);
+        else input = `<input name="${c.n}" type="${tipo}" ${c.t === 'euro' ? 'inputmode="decimal"' : ''} ${c.t === 'numero' ? 'step="any"' : ''} ${c.t === 'mes' ? 'placeholder="aaaa-mm"' : ''} value="${esc(v)}" ${c.ph ? `placeholder="${esc(c.ph)}"` : ''} class="${cls} ${c.mono ? 'font-mono' : ''}" ${dis}>`;
       }
       return `<div data-campo="${c.n}" ${req}><label class="block text-xs font-semibold text-slate-600 mb-1">${esc(c.l)}${c.req ? ' <span class="text-red-500">*</span>' : ''}</label>${input}${c.ajuda ? `<p class="text-[11px] text-slate-400 mt-1">${esc(c.ajuda)}</p>` : ''}</div>`;
     };
@@ -1981,6 +2031,8 @@ const HUB = {
   async submeter(e) {
     e.preventDefault();
     const { mod, tabela, id, depois } = this._form, tt = SCHEMA.tabelas[tabela];
+    const mas = DATAS.invalidas(e.target);
+    if (mas.length) { mas.forEach(i => DATAS.marcar(i, true)); mas[0].focus(); toast('Data inválida: escreve no formato dd/mm/aaaa (ex.: 25/12/2026).', 'erro'); return; }
     const fd = new FormData(e.target), reg = { ID: id };
     tt.campos.forEach(c => { reg[c.n] = c.t === 'checks' ? fd.getAll(c.n).join(',') : (fd.get(c.n) ?? ''); });
     tt.campos.filter(c => c.criar && fd.has(c.n + '__nome')).forEach(c => Object.assign(reg, this.resolverNome(c, fd.get(c.n + '__nome'))));
@@ -2276,7 +2328,7 @@ const DESP = {
         ${L('Valor (€)', `<input name="F${i}_Valor" inputmode="decimal" data-auto="${i === 0 ? '1' : '0'}" value="${i === 0 ? esc($('form-reg').querySelector('[name="Valor"]').value) : ''}" class="${cls}">`)}</div>
       <div class="grid grid-cols-3 gap-2">
         ${L('Nº da fatura', `<input name="F${i}_NumFatura" placeholder="vazio = em falta" class="${cls} font-mono">`)}
-        ${L('Data da fatura', `<input name="F${i}_DataFatura" type="date" class="${cls}">`)}
+        ${L('Data da fatura', UI.campoData(`F${i}_DataFatura`, '', cls))}
         ${L('Categoria', `<select name="F${i}_Categoria" class="${cls}"><option value=""></option>${cats.map(o => `<option>${esc(o)}</option>`).join('')}</select>`)}</div>
       <div class="flex flex-wrap items-center gap-3 text-xs">
         <label class="flex items-center gap-1.5 py-1"><input type="checkbox" name="F${i}_Reemb" class="w-4 h-4"> Reembolsável (ADSE, EDP…)</label>
